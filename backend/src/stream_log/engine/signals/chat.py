@@ -132,15 +132,34 @@ def prototype_matrix(embedder) -> np.ndarray:
 
 
 def _window_unique(messages: list[ChatMessage], duration: int, window: int = 10) -> np.ndarray:
+    if duration <= 0:
+        return np.zeros(0, dtype=np.float32)
     buckets: list[set[str]] = [set() for _ in range(duration)]
     for message in messages:
         t = int(message.t)
         if 0 <= t < duration:
             buckets[t].add(message.user.lower())
     out = np.zeros(duration, dtype=np.float32)
+    half = window // 2
+    counts: dict[str, int] = {}
+    hi_end = 0
+    lo_start = 0
     for t in range(duration):
-        lo, hi = max(0, t - window // 2), min(duration, t + window // 2 + 1)
-        out[t] = len(set().union(*buckets[lo:hi]))
+        want_lo = max(0, t - half)
+        want_hi = min(duration, t + half + 1)
+        while hi_end < want_hi:
+            for user in buckets[hi_end]:
+                counts[user] = counts.get(user, 0) + 1
+            hi_end += 1
+        while lo_start < want_lo:
+            for user in buckets[lo_start]:
+                left = counts[user] - 1
+                if left:
+                    counts[user] = left
+                else:
+                    del counts[user]
+            lo_start += 1
+        out[t] = len(counts)
     return out
 
 
@@ -172,7 +191,7 @@ def estimate_delay(chat_rate: np.ndarray, arousal: np.ndarray) -> tuple[int, flo
     best_lag, best = DEFAULT_DELAY, 0.0
     for lag in range(MAX_DELAY + 1):
         x, y = a[: len(a) - lag], c[lag:]
-        corr = float(np.corrcoef(x, y)[0, 1]) if np.std(y) > 0 else 0.0
+        corr = float(np.corrcoef(x, y)[0, 1]) if np.std(x) > 0 and np.std(y) > 0 else 0.0
         if corr > best:
             best_lag, best = lag, corr
     if best < MIN_DELAY_CORRELATION:
@@ -211,6 +230,16 @@ def chat_signals(
     times = np.array([m.t for m in chats], dtype=np.float64)
     rate = smooth(counts_per_second(times, duration), 5)
     out = {"chat_rate": rate, "chat_unique": _window_unique(chats, duration)}
+    if not chats or duration <= 0:
+        zeros = np.zeros(max(duration, 0), dtype=np.float32)
+        out |= {"chat_length": zeros, "chat_caps": zeros, "chat_emote": zeros,
+                "chat_convergence": zeros, "chat_vibe_shift": zeros}
+        out |= {f"vibe_{v}": zeros for v in VIBES}
+        return out
+    in_range = (times >= 0) & (times < duration)
+    if not np.all(in_range):
+        chats = [m for m, keep in zip(chats, in_range, strict=True) if keep]
+        times = times[in_range]
     if not chats:
         zeros = np.zeros(duration, dtype=np.float32)
         out |= {"chat_length": zeros, "chat_caps": zeros, "chat_emote": zeros,
@@ -218,7 +247,7 @@ def chat_signals(
         out |= {f"vibe_{v}": zeros for v in VIBES}
         return out
     feats = message_features(chats)
-    seconds = np.clip(times.astype(int), 0, duration - 1)
+    seconds = times.astype(np.intp)
 
     def mean_per_second(values: np.ndarray, window: int = 10) -> np.ndarray:
         total = np.bincount(seconds, weights=values, minlength=duration)[:duration]

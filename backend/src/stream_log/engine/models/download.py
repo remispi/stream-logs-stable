@@ -91,7 +91,7 @@ def run_watched(command: list[str], heartbeat: Path, *, stall: float = STALL_SEC
     heartbeat.write_text("", encoding="utf-8")
     env = {**os.environ, "HF_HUB_DISABLE_PROGRESS_BARS": "1",
            "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
-    child = subprocess.Popen(command, env=env)
+    child = subprocess.Popen(command, env=env, start_new_session=(os.name != "nt"))
     seen, since = "", time.monotonic()
     try:
         while True:
@@ -115,6 +115,10 @@ def run_watched(command: list[str], heartbeat: Path, *, stall: float = STALL_SEC
     finally:
         if child.poll() is None:  # interrupted (Ctrl+C): don't leave it running
             kill_tree(child.pid)
+            try:
+                child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
 
 
 def _read(heartbeat: Path, default: str) -> str:
@@ -151,8 +155,11 @@ def fetch(heartbeat: str, repo: str, local_dir: str, *patterns: str) -> None:
         if force or now - state["at"] >= 1.0:
             state["at"] = now
             done = max(state["received"], state["written"])
-            path.write_text(f"{state['moved']} {done} {max(state['total'], done)}",
-                            encoding="utf-8")
+            try:
+                path.write_text(f"{state['moved']} {done} {max(state['total'], done)}",
+                                encoding="utf-8")
+            except OSError:
+                pass
 
     class Beat(hf_tqdm):
         """The download's progress bars (shown or not): every update is a sign of life."""

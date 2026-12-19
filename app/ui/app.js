@@ -14,8 +14,12 @@ const state = {
   running: null, // "run" | "setup" | "sync"
   steps: [],
   started: 0,
+  elapsedTimer: null,
   result: null,
   lastError: "",
+  findSeq: 0,
+  checkSeq: 0,
+  chooseSeq: 0,
 };
 
 // ---------------------------------------------------------------------- helpers
@@ -109,10 +113,12 @@ async function findVods(event) {
   event?.preventDefault();
   const account = $("account").value.trim().replace(/^@/, "");
   if (!account) return;
+  const seq = ++state.findSeq;
   $("find").disabled = true;
   $("vods-status").textContent = `Looking for ${account}'s VODs…`;
   $("vods-status").classList.remove("error");
   const answer = await api.once(["vods", account]);
+  if (seq !== state.findSeq) return;
   $("find").disabled = false;
   if (answer.type !== "vods") {
     $("vods-status").textContent = answer.text ?? "Twitch didn't answer.";
@@ -120,6 +126,7 @@ async function findVods(event) {
     return;
   }
   state.settings = await api.saveSettings({ account });
+  if (seq !== state.findSeq) return;
   state.vods = answer.vods;
   $("vods-status").textContent = answer.vods.length
     ? `${answer.vods.length} recent VODs (public ones only)` : "No VODs on this account.";
@@ -162,18 +169,22 @@ async function chooseVod(vod) {
 }
 
 async function checkAlready() {
+  const seq = ++state.checkSeq;
   const stem = $("stem").value.trim();
   const exists = !badStem(stem) && await api.exists(joinPath(state.settings.rawFolder, `${stem}.mp4`));
+  if (seq !== state.checkSeq) return;
   $("already").hidden = !exists;
   // The same stream saved under another name (e.g. by TwitchDownloader): same date in the name.
-  state.sameDay = null;
+  let sameDay = null;
   if (!exists && state.vod) {
     const day = localDate(state.vod.created_at);
     const names = (await api.videos(state.settings.rawFolder))
       .filter((name) => dateInName(name) === day);
+    if (seq !== state.checkSeq) return;
     const channel = (state.vod.channel || "").toLowerCase();
-    state.sameDay = names.find((n) => channel && n.toLowerCase().includes(channel)) ?? names[0];
+    sameDay = names.find((n) => channel && n.toLowerCase().includes(channel)) ?? names[0] ?? null;
   }
+  state.sameDay = sameDay;
   $("have-it").hidden = !state.sameDay;
   $("have-name").textContent = state.sameDay ?? "";
 }
@@ -189,13 +200,15 @@ async function useSameDay() {
 }
 
 async function chooseVideo() {
+  const seq = ++state.chooseSeq;
   const file = await api.chooseVideo(state.settings.rawFolder);
-  if (!file) return;
+  if (!file || seq !== state.chooseSeq) return;
   state.video = file;
   $("video-path").textContent = file;
   $("video-path").classList.remove("muted");
   if (!state.vods.length && state.settings.account) {
     const answer = await api.once(["vods", state.settings.account]);
+    if (seq !== state.chooseSeq) return;
     if (answer.type === "vods") state.vods = answer.vods;
   }
   fillMatch();
@@ -233,6 +246,8 @@ function updateMake() {
   }
   if (!ready) hint = "Finish the first-time setup first.";
   $("make").disabled = !ok || !ready || Boolean(state.running);
+  $("sync").disabled = Boolean(state.running);
+  $("run-setup").disabled = Boolean(state.running);
   $("make-hint").textContent = state.running ? "" : hint;
 }
 
@@ -262,12 +277,28 @@ async function make() {
   await startJob("run", args, "Making the list");
 }
 
+const MAX_LOG_CHARS = 100000;
+
+function updateElapsed() {
+  if (!state.running) return;
+  const s = Math.round((Date.now() - state.started) / 1000);
+  $("elapsed").textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function stopElapsedTimer() {
+  if (state.elapsedTimer !== null) {
+    clearInterval(state.elapsedTimer);
+    state.elapsedTimer = null;
+  }
+}
+
 async function startJob(kind, args, title) {
+  if (state.running) return;
   state.running = kind;
   state.steps = [];
-  state.result = null;
   state.lastError = "";
   state.started = Date.now();
+  if (kind === "run") state.result = null;
   $("progress").hidden = false;
   $("progress-title").textContent = title;
   $("steps").replaceChildren();
@@ -275,13 +306,19 @@ async function startJob(kind, args, title) {
   $("step-text").textContent = "Starting…";
   $("step-text").classList.remove("error");
   $("bar-fill").style.width = "0";
+  $("elapsed").textContent = "0:00";
   $("stop").hidden = false;
   if (kind === "run") $("done").hidden = true;
+  stopElapsedTimer();
+  state.elapsedTimer = setInterval(updateElapsed, 1000);
   updateMake();
   const answer = await api.start(args);
   if (!answer.ok) {
     state.running = null;
+    stopElapsedTimer();
+    $("stop").hidden = true;
     $("step-text").textContent = answer.text;
+    $("step-text").classList.add("error");
     updateMake();
   }
 }
@@ -320,9 +357,12 @@ function onEvent(event) {
       $("bar-fill").style.width = `${Math.round(overall * 100)}%`;
       break;
     }
-    case "log":
-      $("log").textContent += `${event.text}\n`;
+    case "log": {
+      const logEl = $("log");
+      const next = logEl.textContent + `${event.text}\n`;
+      logEl.textContent = next.length > MAX_LOG_CHARS ? next.slice(-MAX_LOG_CHARS) : next;
       break;
+    }
     case "error":
       state.lastError = event.text;
       break;
@@ -345,6 +385,7 @@ function onEvent(event) {
 function finish(exit) {
   const kind = state.running;
   state.running = null;
+  stopElapsedTimer();
   $("stop").hidden = true;
   const minutes = Math.round((Date.now() - state.started) / 60000);
   if (kind === "run" && state.result) {
@@ -372,12 +413,6 @@ function finish(exit) {
   }
   updateMake();
 }
-
-setInterval(() => {
-  if (!state.running) return;
-  const s = Math.round((Date.now() - state.started) / 1000);
-  $("elapsed").textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}, 1000);
 
 async function lineUp() {
   if (!state.result) return;
@@ -409,16 +444,19 @@ async function openSettings() {
     `Usual (${state.status?.default_profile ?? "none"})`, ""),
     ...profiles.map((p) => new Option(p, p)));
   $("set-profile").value = s.profile ?? "";
-  $("settings").showModal();
+  if (!$("settings").open) $("settings").showModal();
 }
 
 async function closeSettings() {
   if ($("settings").returnValue !== "save") return;
   const homeChanged = $("set-home").value.trim() !== state.settings.dataHome;
   const modeChanged = $("set-mode").value !== (state.settings.mode ?? "");
+  const rawPerHour = Number($("set-per-hour").value);
+  const perHour = Number.isFinite(rawPerHour)
+    ? Math.min(40, Math.max(4, Math.round(rawPerHour))) : 14;
   state.settings = await api.saveSettings({
     rawFolder: $("set-raw").value.trim(), dataHome: $("set-home").value.trim(),
-    perHour: Number($("set-per-hour").value) || 14, mode: $("set-mode").value,
+    perHour, mode: $("set-mode").value,
     profile: $("set-profile").value, theme: $("set-theme").value,
     findGames: $("set-games").checked,
   });
@@ -453,9 +491,9 @@ async function init() {
   $("make").addEventListener("click", make);
   $("stop").addEventListener("click", () => api.cancel());
   $("open-log").addEventListener("click", () => api.openLog());
-  $("open-html").addEventListener("click", () => api.open(state.result.html));
-  $("open-txt").addEventListener("click", () => api.open(state.result.text));
-  $("show-folder").addEventListener("click", () => api.show(state.result.html));
+  $("open-html").addEventListener("click", () => { if (state.result?.html) api.open(state.result.html); });
+  $("open-txt").addEventListener("click", () => { if (state.result?.text) api.open(state.result.text); });
+  $("show-folder").addEventListener("click", () => { if (state.result?.html) api.show(state.result.html); });
   $("sync").addEventListener("click", lineUp);
   $("run-setup").addEventListener("click", () => {
     const args = ["setup"];

@@ -39,6 +39,8 @@ def envelope(wav_path: Path, fps: int = FPS) -> np.ndarray:
         if width != 2:
             raise ValueError(f"{wav_path}: expected 16-bit audio")
         hop = rate // fps
+        if hop <= 0:
+            raise ValueError(f"{wav_path}: sample rate {rate} too low for {fps} fps")
         out = []
         chunk = hop * fps * 60
         while True:
@@ -52,6 +54,8 @@ def envelope(wav_path: Path, fps: int = FPS) -> np.ndarray:
             frames = x[:usable].reshape(-1, hop)
             out.append(np.log10((frames ** 2).mean(axis=1) + 1.0))
     env = np.concatenate(out) if out else np.zeros(0, dtype=np.float32)
+    if len(env) == 0:
+        return env
     kernel = np.ones(fps) / fps
     return (env - np.convolve(env, kernel, mode="same")).astype(np.float32)
 
@@ -158,11 +162,10 @@ def jump_point(env_a: np.ndarray, env_b: np.ndarray, lag1: float, lag2: float,
         return (lo + hi) / 2
     diff = np.array([_score(env_a, env_b, t, lag1, size) - _score(env_a, env_b, t, lag2, size)
                      for t in times])  # > 0: still lag1
-    best, best_k = -np.inf, 0
-    for k in range(len(times) + 1):
-        value = diff[:k].sum() - diff[k:].sum()
-        if value > best:
-            best, best_k = value, k
+    # diff[:k].sum() - diff[k:].sum() == 2 * prefix[k] - total
+    prefix = np.concatenate([[0.0], np.cumsum(diff)])
+    values = 2.0 * prefix - prefix[-1]
+    best_k = int(np.argmax(values))
     return float(times[best_k] + size / 2) if best_k < len(times) else float(times[-1] + size)
 
 
@@ -243,7 +246,9 @@ def remember_video(project, video: Path, list_dir: Path | None = None) -> None:
             folders[target] = folder
             changed = True
     if changed:
-        project.path(VIDEOS_FILE).write_text(json.dumps(stored, indent=1), encoding="utf-8")
+        from stream_log.engine.project import write_json
+
+        write_json(project.path(VIDEOS_FILE), stored, indent=1)
 
 
 def list_dir_for(project, video: Path) -> Path:
@@ -313,7 +318,9 @@ def save(project, other, other_label: str, sync_pieces: list[dict]) -> None:
     stored["others"] = [o for o in stored["others"] if o["project"] != other.id]
     stored["others"].append({"project": other.id, "label": other_label,
                              "url": other.meta.get("url"), "pieces": sync_pieces})
-    path.write_text(json.dumps(stored, indent=1), encoding="utf-8")
+    from stream_log.engine.project import write_json
+
+    write_json(path, stored, indent=1)
 
 
 def others(project) -> list[dict]:

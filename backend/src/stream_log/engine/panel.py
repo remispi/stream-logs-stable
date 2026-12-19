@@ -117,7 +117,10 @@ def same_event(a: dict, b: dict) -> bool:
     words_b = _content_words(f"{b['title']} {b['description']}")
     if words_a and words_b and len(words_a & words_b) / len(words_a | words_b) >= 0.25:
         return True
-    quote_a, quote_b = a["evidence"][0]["quote"].lower(), b["evidence"][0]["quote"].lower()
+    ev_a, ev_b = a.get("evidence") or [], b.get("evidence") or []
+    if not ev_a or not ev_b:
+        return False
+    quote_a, quote_b = ev_a[0].get("quote", "").lower(), ev_b[0].get("quote", "").lower()
     return SequenceMatcher(None, quote_a, quote_b).ratio() >= 0.6
 
 
@@ -276,7 +279,10 @@ def check(llm: LlmClient, checker: str, claims: list[Claim], chapters: list[dict
                 continue  # no verdict = abstain
             wanted = {c.id: c for c in batch}
             for verdict in result.get("verdicts", []):
-                claim = wanted.pop(verdict.get("id"), None)
+                if not isinstance(verdict, dict):
+                    continue
+                vid = verdict.get("id")
+                claim = wanted.pop(vid, None) if isinstance(vid, int) else None
                 if claim is None:
                     continue
                 if verdict.get("supported"):

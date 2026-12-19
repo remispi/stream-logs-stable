@@ -53,9 +53,17 @@ function readSettings() {
 }
 
 function writeSettings(changes) {
-  const next = { ...readSettings(), ...changes };
-  fs.mkdirSync(path.dirname(SETTINGS()), { recursive: true });
-  fs.writeFileSync(SETTINGS(), JSON.stringify(next, null, 1));
+  const safe = changes && typeof changes === "object" && !Array.isArray(changes) ? changes : {};
+  const next = { ...readSettings(), ...safe };
+  const target = SETTINGS();
+  const tmp = `${target}.${process.pid}.${Date.now()}.part`;
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(next, null, 1), "utf8");
+    fs.renameSync(tmp, target);
+  } finally {
+    try { fs.rmSync(tmp, { force: true }); } catch {}
+  }
   return next;
 }
 
@@ -70,31 +78,66 @@ function childEnv() {
   return env;
 }
 
+function checkArgs(args) {
+  if (!Array.isArray(args) || !args.every((item) => typeof item === "string")) {
+    throw new TypeError("invalid CLI arguments");
+  }
+  return args;
+}
+
+function send(channel, payload) {
+  if (win && !win.isDestroyed()) {
+    win.webContents.send(channel, payload);
+  }
+}
+
+function assertSender(event) {
+  if (!win || win.isDestroyed() || event.sender !== win.webContents) {
+    throw new Error("unexpected IPC sender");
+  }
+}
+
 function startCli(args, onEvent) {
   const { python } = backend();
   const child = spawn(python, ["-s", "-m", "stream_log", ...args],
                       { env: childEnv(), windowsHide: true });
   const log = fs.createWriteStream(LOG(), { flags: "a" });
+  let logClosed = false;
+  const closeLog = () => {
+    if (!logClosed) {
+      logClosed = true;
+      log.end();
+    }
+  };
   log.write(`\n=== ${new Date().toISOString()} stream_log ${args.join(" ")}\n`);
   const tail = [];
   child.stderr.on("data", (chunk) => {
-    log.write(chunk);
+    if (!logClosed) log.write(chunk);
     tail.push(...chunk.toString("utf8").split(/\r?\n/).filter(Boolean));
     tail.splice(0, Math.max(0, tail.length - 40));
   });
-  readline.createInterface({ input: child.stdout }).on("line", (line) => {
-    try { onEvent(JSON.parse(line)); } catch { log.write(`${line}\n`); }
+  const rl = readline.createInterface({ input: child.stdout });
+  rl.on("line", (line) => {
+    try { onEvent(JSON.parse(line)); } catch { if (!logClosed) log.write(`${line}\n`); }
   });
   const done = new Promise((resolve) => {
-    child.on("error", (error) => resolve({ code: -1, error: String(error), tail }));
-    child.on("close", (code) => { log.end(); resolve({ code, tail }); });
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      rl.close();
+      closeLog();
+      resolve(result);
+    };
+    child.on("error", (error) => finish({ code: -1, error: String(error), tail }));
+    child.on("close", (code) => finish({ code, tail }));
   });
   return { child, done };
 }
 
 function killTree(child) {
   // The backend may have started llama-server: end the whole process tree, not just python.
-  if (child && child.exitCode === null) {
+  if (child && child.pid && child.exitCode === null) {
     execFile("taskkill", ["/pid", String(child.pid), "/T", "/F"], () => {});
   }
 }
@@ -103,10 +146,17 @@ let job = null; // the running list, setup or sync job (one at a time)
 let win = null;
 
 // One-shot commands (VOD lists, status): resolves with the command's answer.
-ipcMain.handle("cli:once", async (_event, args) => {
+ipcMain.handle("cli:once", async (event, args) => {
+  assertSender(event);
+  let safeArgs;
+  try {
+    safeArgs = checkArgs(args);
+  } catch (error) {
+    return { type: "error", text: String(error) };
+  }
   let answer = null;
-  const { done } = startCli(args, (event) => {
-    if (!["step", "log", "steps"].includes(event.type)) answer = event;
+  const { done } = startCli(safeArgs, (ev) => {
+    if (!["step", "log", "steps"].includes(ev.type)) answer = ev;
   });
   const result = await done;
   if (answer) return answer;
@@ -114,20 +164,27 @@ ipcMain.handle("cli:once", async (_event, args) => {
            ?? (result.tail.slice(-3).join("\n") || `stopped with exit code ${result.code}`) };
 });
 
-ipcMain.handle("job:start", (_event, args) => {
+ipcMain.handle("job:start", (event, args) => {
+  assertSender(event);
   if (job) return { ok: false, text: "Something is already running." };
-  const running = startCli(args, (event) => {
-    if (event.type === "done") rememberOutputs(event);
-    win?.webContents.send("job:event", event);
+  let safeArgs;
+  try {
+    safeArgs = checkArgs(args);
+  } catch (error) {
+    return { ok: false, text: String(error) };
+  }
+  const running = startCli(safeArgs, (ev) => {
+    if (ev.type === "done") rememberOutputs(ev);
+    send("job:event", ev);
   });
   job = running;
   running.done.then((result) => {
-    job = null;
+    if (job === running) job = null;
     // `cancelled`: stopped from the window (taskkill /F ends it with code 1, like a crash).
     // `error`: Python couldn't be started at all.
-    win?.webContents.send("job:event", { type: "exit", code: result.code,
-                                         cancelled: Boolean(running.cancelled),
-                                         error: result.error, tail: result.tail.slice(-8) });
+    send("job:event", { type: "exit", code: result.code,
+                        cancelled: Boolean(running.cancelled),
+                        error: result.error, tail: result.tail.slice(-8) });
   });
   return { ok: true };
 });
@@ -138,21 +195,28 @@ function cancelJob() {
   killTree(job.child);
 }
 
-ipcMain.handle("job:cancel", () => { cancelJob(); return true; });
-ipcMain.handle("settings:get", () => readSettings());
-ipcMain.handle("settings:set", (_event, changes) => writeSettings(changes));
+ipcMain.handle("job:cancel", (event) => { assertSender(event); cancelJob(); return true; });
+ipcMain.handle("settings:get", (event) => { assertSender(event); return readSettings(); });
+ipcMain.handle("settings:set", (event, changes) => {
+  assertSender(event);
+  return writeSettings(changes);
+});
 
-ipcMain.handle("dialog:video", async (_event, folder) => {
+ipcMain.handle("dialog:video", async (event, folder) => {
+  assertSender(event);
   const result = await dialog.showOpenDialog(win, {
-    title: "Choose a stream video", defaultPath: folder || undefined, properties: ["openFile"],
+    title: "Choose a stream video", defaultPath: typeof folder === "string" ? folder || undefined : undefined,
+    properties: ["openFile"],
     filters: [{ name: "Videos", extensions: ["mp4", "mkv", "mov", "ts", "flv", "webm"] }],
   });
   return result.canceled ? null : result.filePaths[0];
 });
 
-ipcMain.handle("dialog:folder", async (_event, folder) => {
+ipcMain.handle("dialog:folder", async (event, folder) => {
+  assertSender(event);
   const result = await dialog.showOpenDialog(win, {
-    defaultPath: folder || undefined, properties: ["openDirectory", "createDirectory"] });
+    defaultPath: typeof folder === "string" ? folder || undefined : undefined,
+    properties: ["openDirectory", "createDirectory"] });
   return result.canceled ? null : result.filePaths[0];
 });
 
@@ -171,23 +235,32 @@ function rememberOutputs(event) {
 
 const isOutput = (file) => typeof file === "string" && outputs.has(key(file));
 
-ipcMain.handle("files:exists", (_event, file) =>
-  typeof file === "string" && VIDEO.test(file) && fs.existsSync(file));
-ipcMain.handle("files:videos", (_event, folder) => {
+ipcMain.handle("files:exists", (event, file) => {
+  assertSender(event);
+  return typeof file === "string" && VIDEO.test(file) && fs.existsSync(file);
+});
+ipcMain.handle("files:videos", (event, folder) => {
+  assertSender(event);
   try {
     return fs.readdirSync(String(folder)).filter((name) => VIDEO.test(name));
   } catch {
     return [];
   }
 });
-ipcMain.handle("shell:open", (_event, file) =>
-  isOutput(file) ? shell.openPath(file) : "not a list this app wrote");
-ipcMain.handle("shell:show", (_event, file) => {
+ipcMain.handle("shell:open", (event, file) => {
+  assertSender(event);
+  return isOutput(file) ? shell.openPath(file) : "not a list this app wrote";
+});
+ipcMain.handle("shell:show", (event, file) => {
+  assertSender(event);
   if (!isOutput(file)) return false;
   shell.showItemInFolder(file);
   return true;
 });
-ipcMain.handle("shell:log", () => shell.openPath(LOG()));
+ipcMain.handle("shell:log", (event) => {
+  assertSender(event);
+  return shell.openPath(LOG());
+});
 
 // ---------------------------------------------------------------------- window
 
@@ -211,6 +284,7 @@ function createWindow() {
     if (choice === 1) event.preventDefault();
     else cancelJob();
   });
+  win.on("closed", () => { win = null; });
   win.loadFile(path.join(__dirname, "..", "ui", "index.html"));
   screenshotMode();
 }

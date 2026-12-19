@@ -35,8 +35,9 @@ const output = (exe, list) => execFileSync(exe, list, { encoding: "utf8" }).trim
 const noCache = (src) => !src.includes("__pycache__");
 
 function signer(file) {
+  const escaped = String(file).replaceAll("'", "''");
   return output("powershell.exe", ["-NoProfile", "-Command",
-    `$s = Get-AuthenticodeSignature -LiteralPath '${file}'; "$($s.Status)|$($s.SignerCertificate.Subject)"`]);
+    `$s = Get-AuthenticodeSignature -LiteralPath '${escaped}'; "$($s.Status)|$($s.SignerCertificate.Subject)"`]);
 }
 
 async function fetchTo(url, dest) {

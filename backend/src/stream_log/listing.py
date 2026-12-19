@@ -169,10 +169,12 @@ def reaction_evidence(signals: dict[str, np.ndarray]) -> list[Evidence]:
             out.append(Evidence(float(t), min(1.0 + 4.0 * float(x[t]), 2.0), [tag]))
     arousal = signals.get("arousal")
     if arousal is not None and len(arousal) > 600:
-        limit = max(1, int(LOUD_PER_HOUR * len(arousal) / 3600))
-        threshold = float(np.percentile(arousal, LOUD_PERCENTILE))
-        loudest = sorted(_peaks(arousal, threshold, gap=120), key=lambda t: -arousal[t])[:limit]
-        out += [Evidence(float(t), 0.6, ["loud"]) for t in loudest]
+        finite = arousal[np.isfinite(arousal)]
+        if len(finite):
+            limit = max(1, int(LOUD_PER_HOUR * len(arousal) / 3600))
+            threshold = float(np.percentile(finite, LOUD_PERCENTILE))
+            loudest = sorted(_peaks(arousal, threshold, gap=120), key=lambda t: -arousal[t])[:limit]
+            out += [Evidence(float(t), 0.6, ["loud"]) for t in loudest]
     return out
 
 
@@ -188,11 +190,13 @@ def chat_messages(project, chat_file: Path | None) -> list:
 
 def chat_rate(messages: list, duration: float) -> np.ndarray:
     """Viewer messages per second (bots, subs and other notices left out)."""
-    rate = np.zeros(int(duration) + 1)
-    for message in messages:
-        if message.kind == "message" and 0 <= message.t < len(rate):
-            rate[int(message.t)] += 1
-    return rate
+    n = int(duration) + 1
+    if n <= 0:
+        return np.zeros(0, dtype=np.float64)
+    times = [int(m.t) for m in messages if m.kind == "message" and 0 <= m.t < n]
+    if not times:
+        return np.zeros(n, dtype=np.float64)
+    return np.bincount(np.asarray(times, dtype=np.intp), minlength=n)[:n].astype(np.float64)
 
 
 def chat_evidence(rate: np.ndarray) -> list[Evidence]:
@@ -268,16 +272,16 @@ def cluster(evidence: list[Evidence], lines: list[dict]) -> list[Line]:
 # ---------------------------------------------------------------------- blocks
 
 
-def _chapter_titles(project_root: Path) -> list[dict]:
+def _chapter_titles(project_root: Path, llm_data: dict | None = None) -> list[dict]:
     """The analysis's chapters with the LLM's titles when it wrote them."""
     path = project_root / "chapters.json"
     if not path.exists():
         return []
     chapters = json.loads(path.read_text(encoding="utf-8"))["chapters"]
-    llm_path = project_root / "llm.json"
-    titles = {}
-    if llm_path.exists():
-        titles = json.loads(llm_path.read_text(encoding="utf-8")).get("chapters") or {}
+    if llm_data is None:
+        llm_path = project_root / "llm.json"
+        llm_data = json.loads(llm_path.read_text(encoding="utf-8")) if llm_path.exists() else {}
+    titles = llm_data.get("chapters") or {}
     out = []
     for chapter in chapters:
         llm = titles.get(chapter["id"]) if isinstance(titles, dict) else None
@@ -405,16 +409,15 @@ def build(project, games: list[dict], video: Path, *, per_hour: int = PER_HOUR,
     played = [g for g in games if is_game(g) and not g["watched"]]
     rate = chat_rate(chat_messages(project, chat_file), duration)
 
+    llm_path = root / "llm.json"
+    llm_data = json.loads(llm_path.read_text(encoding="utf-8")) if llm_path.exists() else {}
     evidence = llm_evidence(events) + reaction_evidence(signals) + chat_evidence(rate)
     moments = cluster(evidence, lines)
-    chapters = _chapter_titles(root)
+    chapters = _chapter_titles(root, llm_data)
     blocks = make_blocks(duration, games, chapters, meta.get("chapters") or [])
     fill(blocks, moments, per_hour)
 
-    summary = ""
-    llm_path = root / "llm.json"
-    if llm_path.exists():
-        summary = (json.loads(llm_path.read_text(encoding="utf-8")).get("summary") or "").strip()
+    summary = (llm_data.get("summary") or "").strip()
     date = ""
     if meta.get("started_at"):
         from datetime import datetime

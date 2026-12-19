@@ -87,6 +87,8 @@ def query_nvidia_gpus() -> list[Gpu]:
                 [exe, f"--query-gpu={fields}", "--format=csv,noheader,nounits"],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=15,
                 check=True,
             )
@@ -101,10 +103,10 @@ def _cpu_name() -> str:
         try:
             import winreg
 
-            key = winreg.OpenKey(
+            with winreg.OpenKey(
                 winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
-            )
-            return str(winreg.QueryValueEx(key, "ProcessorNameString")[0]).strip()
+            ) as key:
+                return str(winreg.QueryValueEx(key, "ProcessorNameString")[0]).strip()
         except OSError:
             pass
     return platform.processor() or "unknown CPU"

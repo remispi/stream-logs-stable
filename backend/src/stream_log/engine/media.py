@@ -54,6 +54,8 @@ def probe(path: Path) -> MediaInfo:
          str(path)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
     )
     data = json.loads(result.stdout)
@@ -80,6 +82,8 @@ def _run_ffmpeg(args: list[str]) -> subprocess.CompletedProcess:
         [ffmpeg_exe(), "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *args],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
 
@@ -118,13 +122,18 @@ def make_sprite(proxy: Path, dest: Path, duration: float) -> dict:
     count = max(1, math.ceil(duration / interval))
     rows = math.ceil(count / SPRITE_COLUMNS)
     width, height = SPRITE_TILE
-    result = _run_ffmpeg(
-        ["-skip_frame", "nokey", "-i", str(proxy),
-         "-vf", f"fps=1/{interval:g},scale={width}:{height},tile={SPRITE_COLUMNS}x{rows}",
-         "-frames:v", "1", "-q:v", "5", str(dest)]
-    )
-    if result.returncode != 0:
-        raise RuntimeError(f"sprite failed: {result.stderr.strip()[-300:]}")
+    tmp = dest.with_suffix(".part.jpg")
+    try:
+        result = _run_ffmpeg(
+            ["-skip_frame", "nokey", "-i", str(proxy),
+             "-vf", f"fps=1/{interval:g},scale={width}:{height},tile={SPRITE_COLUMNS}x{rows}",
+             "-frames:v", "1", "-q:v", "5", str(tmp)]
+        )
+        if result.returncode != 0:
+            raise RuntimeError(f"sprite failed: {result.stderr.strip()[-300:]}")
+        tmp.replace(dest)
+    finally:
+        tmp.unlink(missing_ok=True)
     return {"interval": interval, "count": count, "columns": SPRITE_COLUMNS,
             "tile_width": width, "tile_height": height}
 
@@ -135,6 +144,8 @@ def waveform_peaks(wav_path: Path, per_second: int = PEAKS_PER_SECOND) -> dict:
     with wave.open(str(wav_path), "rb") as wav:
         rate = wav.getframerate()
         bucket = rate // per_second
+        if bucket <= 0:
+            raise ValueError(f"{wav_path}: sample rate {rate} too low for {per_second} peaks/s")
         block = bucket * per_second * 60
         while True:
             raw = wav.readframes(block)

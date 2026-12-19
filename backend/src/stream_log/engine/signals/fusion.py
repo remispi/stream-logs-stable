@@ -83,17 +83,25 @@ def vibe_windows(
     chat_reliability: float,
 ) -> list[dict]:
     duration = len(signals["loudness"])
+    if duration <= 0:
+        return []
     energy = arousal(signals)
     inter_seconds = np.zeros(duration)
     for item in interactions:
-        inter_seconds[min(int(item["t"]), duration - 1)] += 1
+        t = int(item["t"])
+        if 0 <= t < duration:
+            inter_seconds[t] += 1
     windows = []
     for start in range(0, duration, WINDOW):
         end = min(start + WINDOW, duration)
         part = slice(start, end)
 
         def mean(key: str, part: slice = part) -> float:
-            return float(np.nanmean(signals[key][part])) if key in signals else 0.0
+            if key not in signals:
+                return 0.0
+            vals = signals[key][part]
+            finite = vals[np.isfinite(vals)]
+            return float(np.mean(finite)) if len(finite) else 0.0
 
         chat_mix = {v: mean(f"vibe_{v}") for v in VIBES}
         total = sum(chat_mix.values())

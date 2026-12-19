@@ -130,13 +130,13 @@ def viterbi(probs: np.ndarray, stay: float = STAY) -> np.ndarray:
     log_trans = np.log(np.full((states, states), move) + np.eye(states) * (stay - move))
     log_emit = np.log(probs + 1e-6)
     score = np.log(np.full(states, 1 / states)) + log_emit[0]
-    back = np.zeros((steps, states), dtype=int)
+    back = np.empty((steps, states), dtype=np.intp)
     for t in range(1, steps):
         candidates = score[:, None] + log_trans
-        back[t] = np.argmax(candidates, axis=0)
-        score = candidates[back[t], np.arange(states)] + log_emit[t]
-    path = np.zeros(steps, dtype=int)
-    path[-1] = int(np.argmax(score))
+        back[t] = candidates.argmax(axis=0)
+        score = candidates.max(axis=0) + log_emit[t]
+    path = np.empty(steps, dtype=int)
+    path[-1] = int(score.argmax())
     for t in range(steps - 1, 0, -1):
         path[t - 1] = back[t, path[t]]
     return path

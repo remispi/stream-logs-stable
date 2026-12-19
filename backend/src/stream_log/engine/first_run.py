@@ -20,6 +20,7 @@ import re
 import shutil
 import sys
 import tomllib
+import urllib.error
 import urllib.request
 import zipfile
 from collections.abc import Callable
@@ -203,7 +204,20 @@ def fetch(item: Download, folder: Path, progress: Progress) -> Path:
     request = urllib.request.Request(item.url, headers={"User-Agent": "StreamLog-setup"})
     if have:
         request.add_header("Range", f"bytes={have}-")
-    with urllib.request.urlopen(request, timeout=60) as response:
+    try:
+        response = urllib.request.urlopen(request, timeout=60)
+    except urllib.error.HTTPError as error:
+        if error.code == 416 and have:
+            if _sha256(part) == item.sha256:
+                part.replace(target)
+                return target
+            part.unlink(missing_ok=True)
+            request = urllib.request.Request(item.url, headers={"User-Agent": "StreamLog-setup"})
+            have = 0
+            response = urllib.request.urlopen(request, timeout=60)
+        else:
+            raise
+    with response:
         if have and response.status != 206:  # the server ignored the range: start over
             have = 0
         total = have + int(response.headers.get("Content-Length") or 0) or item.size
@@ -229,6 +243,15 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _safe_extractall(zipped: zipfile.ZipFile, target: Path) -> None:
+    base = target.resolve()
+    for member in zipped.infolist():
+        dest = (base / member.filename).resolve()
+        if not dest.is_relative_to(base):
+            raise RuntimeError(f"unsafe zip path: {member.filename!r}")
+    zipped.extractall(base)
+
+
 def install_cuda(paths: Paths, wheels: list[Download], progress: Progress) -> Path:
     """Unpack the CUDA wheels into runtimes/cuda (a wheel is a zip of its site-packages files)."""
     target = cuda_dir(paths)
@@ -236,7 +259,7 @@ def install_cuda(paths: Paths, wheels: list[Download], progress: Progress) -> Pa
     for wheel in wheels:
         archive = fetch(wheel, downloads, progress)
         with zipfile.ZipFile(archive) as zipped:
-            zipped.extractall(target)
+            _safe_extractall(zipped, target)
     (target / CUDA_MARKER).write_text(json.dumps([w.name for w in wheels], indent=1),
                                       encoding="utf-8")
     for wheel in wheels:
@@ -252,7 +275,7 @@ def install_llama(paths: Paths, assets: list[Download], progress: Progress) -> P
     for asset in assets:
         archive = fetch(asset, downloads, progress)
         with zipfile.ZipFile(archive) as zipped:
-            zipped.extractall(partial)
+            _safe_extractall(zipped, partial)
     # Some releases put the files in a subfolder; llm_server expects llama-server.exe on top.
     exe = next(partial.rglob("llama-server.exe"))
     if exe.parent != partial:

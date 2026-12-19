@@ -47,9 +47,9 @@ Progress = Callable[[float, str], None]
 
 
 def load_classifier(path: Path = CLASSIFIER) -> dict:
-    data = np.load(path)
-    return {"w": data["w"], "b": data["b"], "scale": float(data["scale"]),
-            "version": str(data["version"])}
+    with np.load(path) as data:
+        return {"w": data["w"], "b": data["b"], "scale": float(data["scale"]),
+                "version": str(data["version"])}
 
 
 def screen_probs(embeddings: np.ndarray, clf: dict) -> np.ndarray:
@@ -67,13 +67,13 @@ def viterbi(probs: np.ndarray, stay: float = STAY) -> np.ndarray:
     log_trans = np.log(np.full((states, states), move) + np.eye(states) * (stay - move))
     log_emit = np.log(probs + 1e-6)
     score = np.log(np.full(states, 1 / states)) + log_emit[0]
-    back = np.zeros((steps, states), dtype=int)
+    back = np.empty((steps, states), dtype=np.intp)
     for t in range(1, steps):
         candidates = score[:, None] + log_trans
-        back[t] = np.argmax(candidates, axis=0)
-        score = candidates[back[t], np.arange(states)] + log_emit[t]
-    path = np.zeros(steps, dtype=int)
-    path[-1] = int(np.argmax(score))
+        back[t] = candidates.argmax(axis=0)
+        score = candidates.max(axis=0) + log_emit[t]
+    path = np.empty(steps, dtype=int)
+    path[-1] = int(score.argmax())
     for t in range(steps - 1, 0, -1):
         path[t - 1] = back[t, path[t]]
     return path
@@ -174,8 +174,11 @@ def detect(paths, project, progress: Progress | None = None,
     key = f"{clf['version']}:{proxy.stat().st_size}:{int(proxy.stat().st_mtime)}"
     cache = project.path(CACHE)
     if cache.exists():
-        stored = json.loads(cache.read_text(encoding="utf-8"))
-        if stored.get("key") == key:
+        try:
+            stored = json.loads(cache.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            stored = {}
+        if isinstance(stored, dict) and stored.get("key") == key and isinstance(stored.get("games"), list):
             return stored["games"]
     if progress:
         progress(0.1, "reading frames")
@@ -185,7 +188,8 @@ def detect(paths, project, progress: Progress | None = None,
     path = viterbi(screen_probs(embeddings, clf))
     games = games_from_path(path)
     states = "".join("GLHO"[s] for s in path)
-    cache.write_text(json.dumps({"key": key, "step": STEP, "games": games, "states": states}),
-                     encoding="utf-8")
+    from stream_log.engine.project import write_json
+
+    write_json(cache, {"key": key, "step": STEP, "games": games, "states": states}, indent=None)
     log(f"games: {len(games)} found")
     return games

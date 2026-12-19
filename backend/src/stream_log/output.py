@@ -23,6 +23,12 @@ def twitch_time(url: str, seconds: float) -> str:
     return f"{url}?t={s // 3600}h{s % 3600 // 60:02d}m{s % 60:02d}s"
 
 
+def _safe_http_url(url: str | None) -> str | None:
+    if isinstance(url, str) and url.startswith(("https://", "http://")):
+        return url
+    return None
+
+
 def _header_range(block: Block) -> tuple[float, float]:
     if block.kind == "game" and block.game_start is not None:
         return block.game_start, block.game_end or block.end
@@ -131,10 +137,11 @@ def to_html(sl: StreamList, video_href: str) -> str:
             f'<span class="tag{" strong" if t.split(" ")[0] in STRONG or t.startswith("chat") else ""}">'
             f"{e(t)}</span>" for t in line.tags)
         links = []
-        if sl.url:
-            links.append(f'<a href="{e(twitch_time(sl.url, line.t - LEAD_IN))}">Twitch</a>')
+        if base_url := _safe_http_url(sl.url):
+            links.append(f'<a href="{e(twitch_time(base_url, line.t - LEAD_IN))}">Twitch</a>')
         for label, t, url in _other_note(sl.others, line.t):
-            target = e(twitch_time(url, t - LEAD_IN)) if url else None
+            safe_url = _safe_http_url(url)
+            target = e(twitch_time(safe_url, t - LEAD_IN)) if safe_url else None
             links.append(f'<a href="{target}">{e(label)} {clock(t)}</a>' if target
                          else f"{e(label)} {clock(t)}")
         link_html = f'<span class="links">{" · ".join(links)}</span>' if links else ""
@@ -170,11 +177,13 @@ def to_html(sl: StreamList, video_href: str) -> str:
 
 
 def write(sl: StreamList, folder: Path) -> tuple[Path, Path]:
+    from stream_log.engine.project import write_text
+
     video = Path(sl.video)
     folder.mkdir(parents=True, exist_ok=True)
     txt = folder / f"{video.stem}.timestamps.txt"
     page = folder / f"{video.stem}.timestamps.html"
     href = quote(video.name) if video.parent == folder else video.resolve().as_uri()
-    txt.write_text(to_text(sl), encoding="utf-8")
-    page.write_text(to_html(sl, href), encoding="utf-8")
+    write_text(txt, to_text(sl))
+    write_text(page, to_html(sl, href))
     return txt, page

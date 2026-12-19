@@ -88,6 +88,9 @@ def prosody(wav_path: Path, duration: int) -> dict[str, np.ndarray]:
 
 def speech_signals(lines: list[dict], tags: dict[int, str], duration: int) -> dict[str, np.ndarray]:
     """Words per second and speech coverage, for the streamer and for everyone."""
+    if duration <= 0:
+        empty = np.zeros(0, dtype=np.float32)
+        return {"speech_rate": empty, "speech": empty.copy(), "streamer_speech": empty.copy()}
     rate = np.zeros(duration, dtype=np.float32)
     streamer_cover = np.zeros(duration, dtype=np.float32)
     any_cover = np.zeros(duration, dtype=np.float32)
@@ -96,11 +99,11 @@ def speech_signals(lines: list[dict], tags: dict[int, str], duration: int) -> di
         for word in line["words"]:
             if word.get("probable"):
                 continue
-            t = min(int(word["start"]), duration - 1)
+            t = max(0, min(int(word["start"]), duration - 1))
             if is_streamer:
                 rate[t] += 1
             start, end = word["start"], max(word["end"], word["start"] + 0.05)
-            for s in range(int(start), min(int(end) + 1, duration)):
+            for s in range(max(0, int(start)), min(int(end) + 1, duration)):
                 overlap = min(end, s + 1) - max(start, s)
                 if overlap > 0:
                     any_cover[s] += overlap
@@ -143,7 +146,7 @@ class SoundEvents:
 
         def flush() -> None:
             logits = self.session.run(None, {"input_values": np.stack(batch)})[0]
-            probs = 1 / (1 + np.exp(-logits))
+            probs = 1 / (1 + np.exp(np.clip(-logits, -88.0, 88.0)))
             for start, row in zip(batch_starts, probs, strict=True):
                 lo, hi = int(start), min(int(start + EVENT_HOP), duration)
                 for name, ids in self.groups.items():

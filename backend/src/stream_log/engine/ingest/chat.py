@@ -78,7 +78,7 @@ def classify_message(user: str, text: str, bits: int = 0) -> ChatKind:
 def parse_twitchdownloader(data: dict) -> list[ChatMessage]:
     messages = []
     for comment in data.get("comments", []):
-        body = comment.get("message", {})
+        body = comment.get("message") or {}
         commenter = comment.get("commenter") or {}
         user = commenter.get("display_name") or commenter.get("name") or "?"
         text = body.get("body", "")
@@ -120,7 +120,7 @@ def parse_youtube_live_chat(lines: list[str]) -> list[ChatMessage]:
     for line in lines:
         if not line.strip():
             continue
-        replay = json.loads(line).get("replayChatItemAction", {})
+        replay = json.loads(line).get("replayChatItemAction") or {}
         offset_ms = float(replay.get("videoOffsetTimeMsec", 0))
         for action in replay.get("actions", []):
             item = action.get("addChatItemAction", {}).get("item", {})

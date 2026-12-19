@@ -54,7 +54,7 @@ def structure_events(segments: list[dict], twitch_chapters: list[dict], speech: 
         if segment["mode"] != "static":
             continue
         # Only the silent parts of a static-looking picture are break screens.
-        for start, end in _runs(~talking, int(segment["start"]), int(segment["end"]), 30):
+        for start, end in _runs(~talking, max(0, int(segment["start"])), int(segment["end"]), 30):
             if start < 60:
                 type_, title = "starting_soon", "Starting soon screen"
             elif end > duration - 60:
@@ -388,8 +388,20 @@ def _norm(text: str) -> str:
     return " ".join(re.findall(r"[a-z0-9']+", text.lower()))
 
 
+def _build_norm_index(lines: list[dict], chat: list[ChatMessage]) -> dict:
+    """Pre-normalized transcript/chat texts for fast repeated quote grounding."""
+    return {
+        "line_norms": [_norm(ln["text"]) for ln in lines],
+        "chat_norms": [_norm(m.text) for m in chat],
+        "all_norms": [_norm(ln["text"]) for ln in lines] + [_norm(m.text) for m in chat],
+        "line_times": [ln["start"] for ln in lines],
+        "chat_times": [m.t for m in chat],
+    }
+
+
 def find_quote(quote: str, t: float, lines: list[dict], chat: list[ChatMessage],
-               window: float = GROUND_WINDOW) -> tuple[float, str] | None:
+               window: float = GROUND_WINDOW, *,
+               _index: dict | None = None) -> tuple[float, str] | None:
     """Locate `quote` in the transcript (or chat) within `window` s of `t`. None if not found.
 
     Quotes stitched from several lines with '...' are grounded only if every piece is found;
@@ -399,21 +411,27 @@ def find_quote(quote: str, t: float, lines: list[dict], chat: list[ChatMessage],
     made-up and generic quotes dropped; 13 % of invented endings and 75 % of single swapped words
     still pass (catching those is the panel's cross-check).
     """
-    pieces = [p for p in re.split(r"\.\.\.|…", quote) if _distinctive(_norm(p), lines, chat)]
+    all_norms = _index["all_norms"] if _index is not None else None
+    norm_pieces = [_norm(p) for p in re.split(r"\.\.\.|…", quote)]
+    pieces = [p for p in norm_pieces if _distinctive(p, lines, chat, all_norms=all_norms)]
     if not pieces:
         return None
-    found = [_find_piece(_norm(p), t, lines, chat, window) for p in pieces]
+    found = [_find_piece(p, t, lines, chat, window, _index=_index) for p in pieces]
     if any(f is None for f in found):
         return None
     return min(found)
 
 
-def _distinctive(target: str, lines: list[dict], chat: list[ChatMessage]) -> bool:
+def _distinctive(target: str, lines: list[dict], chat: list[ChatMessage], *,
+                 all_norms: list[str] | None = None) -> bool:
     if len(target.split()) < GROUND_MIN_WORDS:
         return False
     said = 0
-    for text in itertools.chain((ln["text"] for ln in lines), (m.text for m in chat)):
-        if target in _norm(text):
+    norms = all_norms if all_norms is not None else (
+        _norm(text) for text in itertools.chain((ln["text"] for ln in lines),
+                                                (m.text for m in chat)))
+    for norm in norms:
+        if target in norm:
             said += 1
             if said > GROUND_GENERIC:
                 return False
@@ -421,8 +439,30 @@ def _distinctive(target: str, lines: list[dict], chat: list[ChatMessage]) -> boo
 
 
 def _find_piece(target: str, t: float, lines: list[dict], chat: list[ChatMessage],
-                window: float) -> tuple[float, str] | None:
+                window: float, *, _index: dict | None = None) -> tuple[float, str] | None:
     words = target.split()
+    if _index is not None:
+        line_norms = _index["line_norms"]
+        chat_norms = _index["chat_norms"]
+        near_idx = [i for i, lt in enumerate(_index["line_times"]) if abs(lt - t) <= window]
+        candidates = [
+            (lines[near_idx[i]]["start"],
+             " ".join(line_norms[j] for j in near_idx[i:i + size]),
+             "transcript")
+            for size in range(1, GROUND_SPAN + 1)
+            for i in range(len(near_idx) - size + 1)
+        ]
+        candidates += [
+            (chat[i].t, chat_norms[i], "chat")
+            for i, ct in enumerate(_index["chat_times"]) if abs(ct - t) <= window
+        ]
+        for start, norm, source in candidates:
+            if target in norm:
+                return start, source
+            matcher = SequenceMatcher(None, words, norm.split(), autojunk=False)
+            if sum(b.size for b in matcher.get_matching_blocks()) / len(words) >= GROUND_MATCH:
+                return start, source
+        return None
     near = [ln for ln in lines if abs(ln["start"] - t) <= window]
     # Quotes often span several lines.
     candidates = [(near[i]["start"], " ".join(ln["text"] for ln in near[i:i + size]), "transcript")
@@ -443,6 +483,7 @@ def llm_events(llm: LlmClient, chapters: list[dict], lines: list[dict], tags: di
                ) -> tuple[list[dict], int]:
     """Returns (grounded events, number dropped by the grounding check)."""
     kept, dropped = [], 0
+    norm_index = _build_norm_index(lines, chat)
     for chapter in chapters:
         excerpt = transcript_excerpt(lines, tags, chapter["start"], chapter["end"], limit=16000)
         if not excerpt.strip():
@@ -460,7 +501,7 @@ def llm_events(llm: LlmClient, chapters: list[dict], lines: list[dict], tags: di
             if t is None:
                 dropped += 1
                 continue
-            grounded = find_quote(str(raw.get("quote", "")), t, lines, chat)
+            grounded = find_quote(str(raw.get("quote", "")), t, lines, chat, _index=norm_index)
             if grounded is None:
                 dropped += 1
                 continue

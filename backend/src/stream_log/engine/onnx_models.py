@@ -79,7 +79,7 @@ class TextEmotions:
         for start in range(0, len(texts), self.batch_size):
             batch = self.tokenizer.encode_batch(texts[start : start + self.batch_size])
             logits = self.session.run(None, _feeds(self.session, batch))[0]
-            out.append(1 / (1 + np.exp(-logits)))
+            out.append(1 / (1 + np.exp(np.clip(-logits, -88.0, 88.0))))
         return np.concatenate(out) if out else np.zeros((0, len(self.labels)), dtype=np.float32)
 
 

@@ -20,9 +20,16 @@ VISION_MODEL = "siglip-base"
 
 
 def save_npz(project: Project, name: str, arrays: dict[str, np.ndarray]) -> None:
-    tmp = project.path(name + ".part.npz")
-    np.savez_compressed(tmp, **{k: np.asarray(v, dtype=np.float32) for k, v in arrays.items()})
-    tmp.replace(project.path(name))
+    import os
+    import uuid
+
+    dest = project.path(name)
+    tmp = dest.with_name(f"{dest.name}.{uuid.uuid4().hex[:8]}.part.npz")
+    try:
+        np.savez_compressed(tmp, **{k: np.asarray(v, dtype=np.float32) for k, v in arrays.items()})
+        os.replace(tmp, dest)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def load_npz(project: Project, name: str) -> dict[str, np.ndarray]:

@@ -25,7 +25,7 @@ STOPWORDS = {"a", "about", "after", "again", "all", "also", "am", "an", "and", "
 def blocks(lines: list[dict], duration: int) -> list[str]:
     texts = [[] for _ in range(max(1, math.ceil(duration / BLOCK)))]
     for line in lines:
-        texts[min(int(line["start"] // BLOCK), len(texts) - 1)].append(line["text"])
+        texts[max(0, min(int(line["start"] // BLOCK), len(texts) - 1))].append(line["text"])
     return [" ".join(t) for t in texts]
 
 
@@ -95,9 +95,9 @@ def build_chapters(
         mode = mode_time.most_common(1)[0][0] if mode_time else "chatting"
         game = next((c["title"] for c in reversed(twitch_chapters)
                      if c.get("start") is not None and c["start"] <= start + 1), None)
-        lo, hi = int(start), max(int(start) + 1, int(end))
+        lo, hi = max(0, int(start)), min(len(fused), max(int(start) + 1, int(end)))
         curve = [round(float(fused[m : m + 60].mean()), 2) for m in range(lo, hi, 60)]
-        top = np.argsort(-fused[lo:hi])[:1]
+        top = np.argsort(-fused[lo:hi])[:1] if hi > lo else np.zeros(0, dtype=int)
         words = keywords(text, background)
         chapters.append({
             "id": f"ch_{index + 1:02d}",

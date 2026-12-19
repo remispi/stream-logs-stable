@@ -117,10 +117,10 @@ def list_vods(login: str, limit: int = 30) -> list[Vod]:
         "query($login: String!, $first: Int!) { user(login: $login) { "
         f"videos(first: $first, type: ARCHIVE, sort: TIME) {{ edges {{ node {{ {_VOD_FIELDS} }} }} }}"
         " } }", {"login": login, "first": limit})
-    user = data.get("user")
+    user = (data or {}).get("user")
     if user is None:
         raise TwitchError(f"no Twitch account called {login}")
-    return [_vod(edge["node"]) for edge in user["videos"]["edges"]]
+    return [_vod(edge["node"]) for edge in ((user.get("videos") or {}).get("edges") or [])]
 
 
 def vod_info(id_: str) -> Vod:
@@ -128,7 +128,7 @@ def vod_info(id_: str) -> Vod:
         f"query($id: ID!) {{ video(id: $id) {{ {_VOD_FIELDS} "
         "moments(momentRequestType: VIDEO_CHAPTER_MARKERS, first: 100) { edges { node { "
         "positionMilliseconds durationMilliseconds description } } } } }", {"id": id_})
-    node = data.get("video")
+    node = (data or {}).get("video")
     if node is None:
         raise TwitchError(f"Twitch VOD {id_} not found (deleted, expired or subscriber-only)")
     vod = _vod(node)
@@ -192,9 +192,11 @@ def download_chat(vod: Vod, dest: Path, progress: Progress | None = None) -> int
         edges = page.get("edges") or []
         for edge in edges:
             node = edge["node"]
-            if node.get("id") in seen:
-                continue
-            seen.add(node.get("id"))
+            cid = node.get("id")
+            if cid is not None:
+                if cid in seen:
+                    continue
+                seen.add(cid)
             comments.append(_comment(node))
         if progress and comments and vod.length:
             offset = comments[-1]["content_offset_seconds"]

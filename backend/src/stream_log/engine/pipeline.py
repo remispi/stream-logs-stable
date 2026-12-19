@@ -216,6 +216,7 @@ def _align_run(ctx: StageContext) -> None:
 
     data = read_json(ctx.project.path("transcript.raw.json"))
     lines = data["lines"]
+    whisper_spans = [(w["start"], w["end"]) for line in lines for w in line["words"]]
     if ctx.settings.align and lines:
         model_dir = require(load_manifest().get(ALIGN_MODEL), ctx.paths.models)
         rejected = align_transcript(
@@ -226,9 +227,6 @@ def _align_run(ctx: StageContext) -> None:
                 f"({rejected} kept Whisper timing)")
     else:
         data["aligned"] = None
-    whisper_spans = [(w["start"], w["end"]) for line in
-                     read_json(ctx.project.path("transcript.raw.json"))["lines"]
-                     for w in line["words"]]
     data["unrecognised"] = insert_gap_fillers(lines, [tuple(s) for s in data.pop("speech")],
                                               whisper_spans)
     fillers = sum(w["filler"] for line in lines for w in line["words"])
@@ -340,8 +338,8 @@ def line_embeddings(project: Project) -> dict[int, np.ndarray]:
     path = project.path("speaker_embeddings.npz")
     if not path.exists():
         return {}
-    data = np.load(path)
-    return dict(zip(data["ids"].tolist(), data["vectors"], strict=True))
+    with np.load(path) as data:
+        return dict(zip(data["ids"].tolist(), data["vectors"], strict=True))
 
 
 def _speakers_run(ctx: StageContext) -> None:
@@ -361,8 +359,14 @@ def _speakers_run(ctx: StageContext) -> None:
             vectors.append(vector)
         if index % 25 == 0:
             ctx.progress((index + 1) / max(len(lines), 1), f"line {index + 1} / {len(lines)}")
-    np.savez(project.path("speaker_embeddings.npz"), ids=np.array(ids, dtype=int),
-             vectors=np.array(vectors, dtype=np.float32).reshape(-1, 256))
+    emb_dest = project.path("speaker_embeddings.npz")
+    emb_tmp = emb_dest.with_suffix(".part.npz")
+    try:
+        np.savez(emb_tmp, ids=np.array(ids, dtype=int),
+                 vectors=np.array(vectors, dtype=np.float32).reshape(-1, 256))
+        emb_tmp.replace(emb_dest)
+    finally:
+        emb_tmp.unlink(missing_ok=True)
 
     config = _speakers_config(ctx)
     result = tag_lines(
