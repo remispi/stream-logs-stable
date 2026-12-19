@@ -16,9 +16,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import sys
+import time
 import tomllib
 import urllib.error
 import urllib.request
@@ -36,25 +38,25 @@ GPU_WHEELS_FILE = Path(__file__).with_name("gpu_wheels.json")  # written by app/
 # In a checkout, the wheels come from the lock file itself.
 UV_LOCK = Path(__file__).resolve().parents[3] / "uv.lock"  # backend/uv.lock in a checkout
 
-LLAMA_BUILD = "b11701"  # Pinned runtime build for reproducible model execution.
+LLAMA_BUILD = "b13000"  # Pinned runtime build for reproducible model execution.
 _LLAMA_URL = f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_BUILD}/"
 # name -> (sha256, bytes), from the release's asset digests
 LLAMA_ASSETS = {
-    "cuda-13.4": [
-        (f"llama-{LLAMA_BUILD}-bin-win-cuda-13.4-x64.zip",
-         "8cd15ea4ebf8da8467dcd625437e5862424239a125081b201893ce79b73f889f", 154748314),
-        ("cudart-llama-bin-win-cuda-13.4-x64.zip",
-         "738f8c251ac22b70c3ae6f83a10cf222725df0395246a2cf58f32bdb85fbe668", 423535356),
+    "cuda-13.5": [
+        (f"llama-{LLAMA_BUILD}-bin-win-cuda-13.5-x64.zip",
+         "34e096e74b3a08ff42c6f85013c646849609d39692c7ecb0fd58cf82ac2ed8e7", 234802904),
+        ("cudart-llama-bin-win-cuda-13.5-x64.zip",
+         "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba", 426314199),
     ],
     "cuda-12.4": [
         (f"llama-{LLAMA_BUILD}-bin-win-cuda-12.4-x64.zip",
-         "ed3e783fc3859d7bcb92dd44613635ea4b0c28130e4201a6332b51faef454810", 266832960),
+         "eef21a75ff6ae6ee989b035b747f801a4751105d0f7ccdc7345e0606bd827155", 375603522),
         ("cudart-llama-bin-win-cuda-12.4-x64.zip",
          "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6", 391443627),
     ],
     "cpu": [
         (f"llama-{LLAMA_BUILD}-bin-win-cpu-x64.zip",
-         "2cf9ad0c3bb449386ccae1b31ed091821a9aa773def9dbb94569deaed51d6dfe", 19611225),
+         "1aede794052099e77726f36176073ed263c1dd266462ca65d677483db0d59555", 25611508),
     ],
 }
 # CUDA 13 needs an R580 driver or newer.
@@ -138,16 +140,16 @@ def llama_variant(info: HardwareInfo, tier: Tier) -> str:
     if tier == Tier.CPU or gpu is None:
         return "cpu"
     major = re.match(r"\d+", gpu.driver or "")
-    return "cuda-13.4" if major and int(major.group()) >= CUDA13_DRIVER else "cuda-12.4"
+    return "cuda-13.5" if major and int(major.group()) >= CUDA13_DRIVER else "cuda-12.4"
 
 
 def llama_ready(paths: Paths) -> bool:
-    import os
-
+    """A llama.cpp at least as new as the pinned build: the tier's models may need it."""
     from stream_log.engine.llm_server import EXE_ENV, runtime_builds
 
-    return bool(runtime_builds(paths.home) or os.environ.get(EXE_ENV)
-                or shutil.which("llama-server"))
+    pinned = int(LLAMA_BUILD[1:])
+    return bool(any(int(exe.parent.name[1:]) >= pinned for exe in runtime_builds(paths.home))
+                or os.environ.get(EXE_ENV) or shutil.which("llama-server"))
 
 
 def tier_models(tier: str) -> list[str]:
@@ -276,6 +278,10 @@ def install_llama(paths: Paths, assets: list[Download], progress: Progress) -> P
         archive = fetch(asset, downloads, progress)
         with zipfile.ZipFile(archive) as zipped:
             _safe_extractall(zipped, partial)
+            for item in zipped.infolist():
+                if item.filename.endswith("llama-server.exe"):  # dated by its release, not today:
+                    built = time.mktime((*item.date_time, 0, 0, -1))  # find_exe wants aged builds
+                    os.utime(partial / item.filename, (built, built))
     # Some releases put the files in a subfolder; llm_server expects llama-server.exe on top.
     exe = next(partial.rglob("llama-server.exe"))
     if exe.parent != partial:

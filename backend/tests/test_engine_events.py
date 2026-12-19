@@ -167,7 +167,7 @@ def test_gpt_oss_gets_reasoning_hint_and_truncation_is_an_error(fake_llm):
     finally:
         _FakeLlm.do_POST = original
     assert seen["messages"][0]["content"].startswith("Reasoning: low")
-    assert seen["max_tokens"] > 100
+    assert seen["max_tokens"] > 100 and seen["temperature"] == 1.0
 
 
 @pytest.mark.parametrize("answer", [None, b"not json", b'{"error": "busy"}'])

@@ -24,6 +24,9 @@ DEFAULT_ENDPOINTS = [
 URL_ENV = "STREAM_LOG_LLM_URL"
 MODEL_ENV = "STREAM_LOG_LLM_MODEL"
 REASONING_BUDGET = 3000
+# Models that always reason (gpt-oss, Inkling) run at the temperature their makers recommend: at
+# 0.2 their reasoning can loop until the token limit.
+REASONING_TEMPERATURE = 1.0
 
 
 class LlmError(RuntimeError):
@@ -50,23 +53,25 @@ class LlmClient:
 
     @property
     def always_reasons(self) -> bool:
-        """gpt-oss ignores llama-server's `--reasoning off` and thinks before every answer.
-        Other models like it say so in their manifest entry (`serve.always_reasons`)."""
+        """gpt-oss and Inkling ignore llama-server's `--reasoning off` and think before every
+        answer. Other models like them say so in their manifest entry (`serve.always_reasons`)."""
         if self.reasons is not None:
             return self.reasons
-        return "gpt-oss" in self.model.lower()
+        return any(name in self.model.lower() for name in ("gpt-oss", "inkling"))
 
     def chat(self, system: str, user: str, *, schema: dict | None = None,
              max_tokens: int = 4096) -> str:
+        temperature = self.temperature
         if self.always_reasons:
             # Its own convention for effort; without it, it spent 3000 tokens thinking and never
             # answered. Even at "low" it thinks for ~1000 tokens, so add that to the budget.
             system = "Reasoning: low\n\n" + system
             max_tokens += REASONING_BUDGET
+            temperature = REASONING_TEMPERATURE
         payload: dict = {
             "model": self.model,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            "temperature": self.temperature,
+            "temperature": temperature,
             "max_tokens": max_tokens,
         }
         if schema is not None:

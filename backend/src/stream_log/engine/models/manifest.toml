@@ -289,6 +289,23 @@ phase = 3
 purpose = "Third model family (OpenAI, MoE 3.6B active), reasoning-focused judge; fits fully in VRAM"
 
 [[model]]
+id = "inkling2-mini"
+kind = "llm"
+runtime = "llama.cpp"
+source = "hf:unsloth/Inkling-2-Mini-GGUF"
+files = ["Inkling-2-Mini-UD-Q3_K_XL.gguf"]
+# Needs llama.cpp b13000 or newer. It thinks before every answer, even at effort "none"; "low"
+# keeps that short. On cards under 16 GB too much of it lands in system RAM and it
+# is several times slower than gpt-oss-20b.
+serve = { always_reasons = true, extra_args = ["--reasoning-effort", "low"] }
+size_gb = 13.6
+license = "Apache-2.0"
+license_verified = true
+commercial_ok = true
+phase = 3
+purpose = "Third model family (Thinking Machines, MoE): finds events the others miss; thinks before answering"
+
+[[model]]
 id = "gemma4-12b"
 kind = "llm"
 runtime = "llama.cpp"
@@ -353,7 +370,7 @@ verbatim_asr = "crisperwhisper"
 # Gemma 4 26B gave the most useful, best-grounded events in evaluation; Qwen3.8-27B is only fast
 # with nearly all of a 16 GB GPU free, so it is not the default.
 llm_default = "gemma4-26b-a4b"
-llm_ensemble = ["gemma4-26b-a4b", "gpt-oss-20b", "qwen3.6-35b-a3b", "gemma4-12b", "qwen3.8-27b"]
+llm_ensemble = ["gemma4-26b-a4b", "inkling2-mini", "qwen3.6-35b-a3b", "gemma4-12b", "qwen3.8-27b"]
 modes = ["fast", "balanced", "best"]
 default_mode = "best"
 
@@ -369,7 +386,7 @@ events = ["gemma4-26b-a4b"]
 # Three model families that check each other's events: the slowest mode, with every LLM stage
 # run by three models in turn.
 [tiers.high.roles.best]
-events = ["gemma4-26b-a4b", "gpt-oss-20b", "qwen3.6-35b-a3b"]
+events = ["gemma4-26b-a4b", "inkling2-mini", "qwen3.6-35b-a3b"]
 
 [tiers.mid]
 asr = "whisper-large-v3-turbo"

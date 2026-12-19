@@ -132,7 +132,7 @@ Key properties:
 | `events.py` | Cheap detectors (raids, subs, donations, silences…) → LLM pass per chapter → grounding → merge → importance. |
 | `llm.py`, `llm_server.py`, `panel.py` | OpenAI-compatible client (finds a running server: llama-server, Ollama, LM Studio, `STREAM_LOG_LLM_URL`); starts/stops `llama-server` per model; multi-model extraction + cross-checking. |
 | `models/manifest.toml`, `manifest.py`, `user.py`, `download.py` | Model catalogue (licences, tiers, roles), user overlay `models.toml`, resumable downloads. |
-| `first_run.py` | CUDA wheels (`gpu_wheels.json` in the installed app, else read from `uv.lock`), llama.cpp `LLAMA_BUILD` (b11701, pinned with hashes), the tier's models. |
+| `first_run.py` | CUDA wheels (`gpu_wheels.json` in the installed app, else read from `uv.lock`), llama.cpp `LLAMA_BUILD` (b13000, pinned with hashes), the tier's models. |
 
 ### `app/`
 
@@ -177,7 +177,7 @@ The window does the same through `run` with the Settings values. `relist <projec
 
 ### 5.3 First-run setup
 
-`stream-log status` reports the tier, modes, what's missing and the download size; `stream-log setup [--mode M]` downloads the CUDA wheels (NVIDIA only), llama.cpp b11701 and the models the mode needs into the data folder. The window shows a "First-time setup" card while anything is missing.
+`stream-log status` reports the tier, modes, what's missing and the download size; `stream-log setup [--mode M]` downloads the CUDA wheels (NVIDIA only), llama.cpp b13000 and the models the mode needs into the data folder. The window shows a "First-time setup" card while anything is missing.
 
 ### 5.4 Retraining the game detector
 
@@ -251,7 +251,7 @@ Put test data on a big drive with `STREAM_LOG_HOME` (or Settings > Data folder) 
 | `<data folder>/lexicon/game.txt`, `names.txt` | Game terms and player names for the word check. |
 | `<data folder>/profiles/<name>/` | `voice.npy`, `profile.json`. |
 | `backend/pyproject.toml` `[tool.uv] exclude-newer` | Dependency cut-off date (SAC two-week rule, §11). |
-| `engine/first_run.py` `LLAMA_BUILD` | Pinned llama.cpp release (b11701) + hashes. |
+| `engine/first_run.py` `LLAMA_BUILD` | Pinned llama.cpp release (b13000) + hashes. |
 
 **Files in a project folder:** `project.json`, `stages.json`, `audio.wav`, `peaks.json`, `proxy.mp4`, `sprite.jpg/.json`, `transcript.raw.json`, `transcript.json`, `words.json` (+ `words_runs/`), `speakers.json`, `speaker_embeddings.npz`, `audio_signals.npz`, `chat.json`, `chat_signals.npz`, `chat_interactions.json`, `visual.npz`, `segments.json`, `signals.npz`, `vibe.json`, `chapters.json`, `llm.json` (+ `llm_runs/`), `events.json`; Stream Log's own `stream_log_games.json`, `stream_log_sync.json`, `stream_log_videos.json`.
 

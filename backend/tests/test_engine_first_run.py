@@ -1,6 +1,7 @@
 import hashlib
 import http.server
 import threading
+import time
 import zipfile
 
 import pytest
@@ -8,6 +9,7 @@ import pytest
 from stream_log.engine import first_run
 from stream_log.engine.config import Paths
 from stream_log.engine.hardware import Gpu, HardwareInfo, Tier
+from stream_log.engine.llm_server import find_exe
 
 
 def _info(driver: str | None = "591.44", vram_mb: int = 16303) -> HardwareInfo:
@@ -24,7 +26,7 @@ def test_gpu_wheels_from_the_lock_file():
 
 
 def test_llama_variant_follows_driver_and_tier():
-    assert first_run.llama_variant(_info("591.44"), Tier.HIGH) == "cuda-13.4"
+    assert first_run.llama_variant(_info("591.44"), Tier.HIGH) == "cuda-13.5"
     assert first_run.llama_variant(_info("566.36"), Tier.MID) == "cuda-12.4"
     assert first_run.llama_variant(_info(None), Tier.CPU) == "cpu"
 
@@ -35,14 +37,36 @@ def test_plan_on_an_empty_home(tmp_path, monkeypatch):
     monkeypatch.setattr(first_run, "cuda_ready", lambda _: False)
     paths = Paths(tmp_path)
     todo = first_run.plan(paths, _info(), Tier.HIGH)
-    assert len(todo.cuda) == 3 and todo.llama_variant == "cuda-13.4"
+    assert len(todo.cuda) == 3 and todo.llama_variant == "cuda-13.5"
     assert todo.models and todo.models_gb > 1 and todo.download_gb > todo.models_gb
     cpu = first_run.plan(paths, _info(None), Tier.CPU)
     assert not cpu.cuda and cpu.llama_variant == "cpu"
 
 
+def test_an_older_llama_cpp_is_updated_to_the_pinned_build(tmp_path, monkeypatch):
+    for env in ("SHORTS_LLAMA_SERVER", "STREAM_LOG_LLAMA_SERVER"):
+        monkeypatch.delenv(env, raising=False)
+    monkeypatch.setattr(first_run.shutil, "which", lambda _: None)
+    root = tmp_path / "runtimes" / "llama.cpp"
+    (root / "b100").mkdir(parents=True)
+    (root / "b100" / "llama-server.exe").write_bytes(b"")
+    paths = Paths(tmp_path)
+    assert first_run.plan(paths, _info(), Tier.HIGH).llama
+
+    release = tmp_path / "release.zip"
+    with zipfile.ZipFile(release, "w") as zipped:
+        zipped.writestr(zipfile.ZipInfo("build/llama-server.exe", (2020, 1, 2, 3, 4, 6)), b"new")
+    monkeypatch.setattr(first_run, "fetch", lambda *_: release)
+    item = first_run.Download("release.zip", "", "", 0)
+    target = first_run.install_llama(paths, [item], lambda *_: None)
+    # Dated by its release, so the rule against builds under two weeks old doesn't skip it.
+    assert time.localtime((target / "llama-server.exe").stat().st_mtime)[:3] == (2020, 1, 2)
+    assert not first_run.plan(paths, _info(), Tier.HIGH).llama
+    assert find_exe(home=tmp_path) == target / "llama-server.exe"
+
+
 def test_plan_skips_what_is_there(tmp_path, monkeypatch):
-    exe = tmp_path / "runtimes" / "llama.cpp" / "b100" / "llama-server.exe"
+    exe = tmp_path / "runtimes" / "llama.cpp" / first_run.LLAMA_BUILD / "llama-server.exe"
     exe.parent.mkdir(parents=True)
     exe.write_bytes(b"")
     (tmp_path / first_run.CUDA_DIR).mkdir(parents=True)
