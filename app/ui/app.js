@@ -130,8 +130,14 @@ async function findVods(event) {
   state.vods = answer.vods;
   $("vods-status").textContent = answer.vods.length
     ? `${answer.vods.length} recent VODs (public ones only)` : "No VODs on this account.";
+  if (state.vod && !state.vods.some((vod) => vod.id === state.vod.id)) {
+    state.vod = null; // picked on another account and no longer shown
+    state.checkSeq++;
+    $("save-as").hidden = true;
+  }
   renderVods();
   fillMatch();
+  updateMake();
 }
 
 function renderVods() {
@@ -215,19 +221,17 @@ async function chooseVideo() {
   updateMake();
 }
 
-/** The account's VODs as choices for the file, the one from the file's date first. */
+/** The account's VODs as choices for the file; the one from the file's date is picked, unless
+ *  that day has several. */
 function fillMatch() {
   const select = $("match");
   const day = state.video ? dateInName(fileName(state.video)) : null;
   select.replaceChildren(new Option("None", ""));
-  let picked = false;
+  const sameDay = state.vods.filter((vod) => day && localDate(vod.created_at) === day);
   for (const vod of state.vods) {
     const option = new Option(`${shortDate(vod.created_at)} · ${vod.title} (${length(vod.length)})`,
                               vod.url);
-    if (!picked && day && localDate(vod.created_at) === day) {
-      option.selected = true;
-      picked = true;
-    }
+    option.selected = sameDay.length === 1 && sameDay[0] === vod;
     select.append(option);
   }
 }
@@ -370,7 +374,7 @@ function onEvent(event) {
     case "sync":
       if (state.running === "sync") {
         if (event.type === "sync") $("sync-note").textContent = event.note_a;
-      } else {
+      } else if (state.running === "run") {
         state.result = event;
       }
       break;
@@ -444,18 +448,22 @@ async function openSettings() {
     `Usual (${state.status?.default_profile ?? "none"})`, ""),
     ...profiles.map((p) => new Option(p, p)));
   $("set-profile").value = s.profile ?? "";
+  $("settings").returnValue = ""; // else Esc would repeat the last Save
   if (!$("settings").open) $("settings").showModal();
 }
 
 async function closeSettings() {
   if ($("settings").returnValue !== "save") return;
-  const homeChanged = $("set-home").value.trim() !== state.settings.dataHome;
+  const rawFolder = $("set-raw").value.trim() || state.settings.rawFolder;
+  const dataHome = $("set-home").value.trim() || state.settings.dataHome;
+  const homeChanged = dataHome !== state.settings.dataHome;
   const modeChanged = $("set-mode").value !== (state.settings.mode ?? "");
   const rawPerHour = Number($("set-per-hour").value);
   const perHour = Number.isFinite(rawPerHour)
     ? Math.min(40, Math.max(4, Math.round(rawPerHour))) : 14;
   state.settings = await api.saveSettings({
-    rawFolder: $("set-raw").value.trim(), dataHome: $("set-home").value.trim(),
+    // A folder that wasn't changed isn't saved: it may be a default.
+    ...(rawFolder !== state.settings.rawFolder && { rawFolder }), ...(homeChanged && { dataHome }),
     perHour, mode: $("set-mode").value,
     profile: $("set-profile").value, theme: $("set-theme").value,
     findGames: $("set-games").checked,

@@ -8,7 +8,6 @@ Labels are a JSON list, one entry per VOD:
 Everything else is "other". Frames within 30 s of a labelled boundary are left out of training.
 
     python tools/train_screens.py labels.json            # leave-one-VOD-out check, then train
-    python tools/train_screens.py labels.json --embed P1.mp4=out1.npy ...   # make embeddings first
 """
 
 from __future__ import annotations

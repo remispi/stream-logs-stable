@@ -81,6 +81,8 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     global _OUT
     args = _parser().parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")  # emoji in titles, also when sent to a file
     _OUT = sys.stdout
     sys.stdout = sys.stderr  # stray prints from libraries must not break the JSON lines
     try:

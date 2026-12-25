@@ -72,13 +72,18 @@ def managed_member(entry, models_root: Path, exe: Path, logs: Path) -> PanelMemb
 # ---------------------------------------------------------------------- pass 1: extraction
 
 
-def extraction_key(member: PanelMember, chapters: list[dict], lines: list[dict]) -> str:
-    """Cache key for one model's extraction, so an interrupted run resumes per model."""
+def extraction_key(member: PanelMember, chapters: list[dict], lines: list[dict],
+                   tags: dict[int, str], chat: list[ChatMessage], note: str) -> str:
+    """Cache key for one model's extraction, so an interrupted run resumes per model. Covers
+    everything `extract` reads."""
     digest = hashlib.sha256()
-    digest.update(json.dumps([PROMPT_VERSION, member.id, member.identity,
-                              [(c["id"], c["start"], c["end"]) for c in chapters]]).encode())
+    digest.update(json.dumps([PROMPT_VERSION, member.id, member.identity, note,
+                              [(c["id"], c["start"], c["end"], c["title"], c["mode"], c["game"])
+                               for c in chapters]]).encode())
     for line in lines:
-        digest.update(f"{line['start']}|{line['text']}\n".encode())
+        digest.update(f"{line['start']}|{tags.get(line['id'])}|{line['text']}\n".encode())
+    for message in chat:
+        digest.update(f"{message.t}|{message.text}\n".encode())
     return digest.hexdigest()[:16]
 
 
@@ -335,16 +340,19 @@ def run_panel(
     steps = len(members) * 2
     done = 0
 
+    def key_of(member: PanelMember) -> str:
+        return extraction_key(member, chapters, lines, tags, chat, note)
+
     def cached_run(member: PanelMember) -> dict | None:
         if cache_dir is None:
             return None
         data = read_cache(cache_dir / f"{member.id}.json")
-        return data if data.get("key") == extraction_key(member, chapters, lines) else None
+        return data if data.get("key") == key_of(member) else None
 
     def store_run(member: PanelMember, data: dict) -> None:
         if cache_dir is not None:
             cache_dir.mkdir(parents=True, exist_ok=True)
-            data = {**data, "key": extraction_key(member, chapters, lines)}
+            data = {**data, "key": key_of(member)}
             write_json(cache_dir / f"{member.id}.json", data, indent=None)
 
     def prepare_checks() -> None:

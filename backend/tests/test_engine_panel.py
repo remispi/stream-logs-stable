@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
+from stream_log.engine.ingest.chat import ChatMessage
 from stream_log.engine.llm import LlmClient
 from stream_log.engine.llm_server import find_exe, free_port, runtime_builds
 from stream_log.engine.panel import PanelMember, cluster_events, run_panel, same_event
@@ -177,3 +178,17 @@ def test_rejected_title_falls_back_to_next_model():
     sentence = Claim(1, "summary", "ch_01", "a", "Two.", ref=1, no=[("b", "no"), ("c", "no")])
     (chapter,) = apply_chapter_text(CHAPTERS, chosen, [title, sentence])
     assert chapter["title"] == "Good title" and chapter["summary"] == "One."
+
+
+def test_a_changed_input_is_extracted_again(server, tmp_path):
+    loads = []
+    member = _members(server, loads)[:1]
+    chat = [ChatMessage(12.0, "ann", "elden ring!")]
+    run_panel(member, CHAPTERS, LINES, {}, [], cache_dir=tmp_path)
+    run_panel(member, CHAPTERS, LINES, {}, [], cache_dir=tmp_path)
+    assert loads == ["a"]
+    run_panel(member, CHAPTERS, LINES, {}, [], note="About the channel: cats", cache_dir=tmp_path)
+    run_panel(member, CHAPTERS, LINES, {0: "guest"}, [], cache_dir=tmp_path)
+    run_panel(member, CHAPTERS, LINES, {}, chat, cache_dir=tmp_path)
+    run_panel(member, [{**CHAPTERS[0], "mode": "gaming"}], LINES, {}, [], cache_dir=tmp_path)
+    assert loads == ["a"] * 5

@@ -32,7 +32,9 @@ IMPORTANCE = {"key": 3.0, "notable": 2.0, "minor": 1.0}
 CATEGORY_BONUS = {"conversation": 0.6, "announcement": 0.6, "community": 0.3, "health": 0.0,
                   "chat": 0.0, "gameplay": 0.0}
 CATEGORY_TAG = {"conversation": "topic", "announcement": "topic", "gameplay": "play",
-                "chat": "chat", "community": "community", "health": "stream"}
+                "chat": "chat", "health": "stream"}
+COMMUNITY_TAG = {"gift": "subs", "sub": "subs", "raid": "raid", "bits": "bits",
+                 "donation": "donation"}
 SKIP_TYPES = {"loading", "start", "ending", "final statement", "starting_soon", "brb",
               "stream_end", "frozen_video"}
 # Reactions heard in the audio: the analysis's sound-event score (0-1 per second), tag, and the
@@ -141,17 +143,20 @@ def llm_evidence(events: list[dict]) -> list[Evidence]:
     for e in events:
         sources = e.get("sources") or []
         category, type_ = e.get("category", ""), str(e.get("type", "")).lower()
-        if type_ in SKIP_TYPES or category == "structure":
+        # A detector's event merged with one the LLM described keeps the detector's type.
+        described = "llm" in sources and len(sources) > 1 and e.get("description")
+        if (type_ in SKIP_TYPES and not described) or category == "structure":
             continue
         if "llm" in sources:
             if category == "health" and e.get("importance") != "key":
                 continue
             weight = IMPORTANCE.get(e.get("importance"), 1.0) + CATEGORY_BONUS.get(category, 0.0)
             weight += 0.4 * min(max(int(e.get("agreement", 1)) - 1, 0), 2)
-            out.append(Evidence(float(e["start"]), weight, [CATEGORY_TAG.get(category, "topic")],
-                                tidy(e.get("title", "")), 3))
+            tag = COMMUNITY_TAG.get(type_, "community") if category == "community" \
+                else CATEGORY_TAG.get(category, "topic")
+            out.append(Evidence(float(e["start"]), weight, [tag], tidy(e.get("title", "")), 3))
         elif category == "community":
-            tag = {"gift": "subs", "sub": "subs"}.get(type_, type_)
+            tag = COMMUNITY_TAG.get(type_, type_)
             if tag == "tts":
                 continue
             weight = {"key": 2.0, "notable": 1.2}.get(e.get("importance"), 0.6)

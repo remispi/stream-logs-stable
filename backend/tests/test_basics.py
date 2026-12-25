@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 from itertools import pairwise
 
 import numpy as np
+import pytest
 
 from stream_log import games, listing, naming, sync, twitch
 from stream_log.listing import Block, Evidence, Line
@@ -206,3 +207,69 @@ def test_cli_passes_no_games(monkeypatch):
     seen.clear()
     assert cli.main(["run", "--file", "x.mp4"]) == 0
     assert seen["job"].find_games is True
+
+
+def test_cli_writes_utf8_when_redirected(monkeypatch):
+    import io
+
+    from stream_log import cli
+
+    raw = io.BytesIO()
+    monkeypatch.setattr("sys.stdout", io.TextIOWrapper(raw, encoding="cp1252"))
+    monkeypatch.setattr(twitch, "list_vods", lambda account, limit: [
+        twitch.Vod(id="1", title="🔥 day", created_at="2026-11-14T18:00:00Z", length=60)])
+    assert cli.main(["vods", "someone"]) == 0
+    assert "🔥 day" in raw.getvalue().decode("utf-8")
+
+
+def _event(category, type_, sources, **more):
+    return {"start": 100.0, "category": category, "type": type_, "sources": sources,
+            "title": "Something", "importance": "notable", **more}
+
+
+def test_a_play_merged_into_a_loading_screen_is_listed():
+    merged = _event("gameplay", "loading", ["llm", "siglip"], description="They win the round.")
+    assert [(e.text, e.tags) for e in listing.llm_evidence([merged])] == [("Something", ["play"])]
+    assert listing.llm_evidence([_event("gameplay", "loading", ["siglip"], description="")]) == []
+    # The LLM's own "ending" or "final statement" stays out.
+    assert listing.llm_evidence([_event("conversation", "ending", ["llm"], description="Bye")]) == []
+
+
+def test_a_raid_the_llm_also_describes_keeps_its_tag():
+    tags = [listing.llm_evidence([_event("community", type_, ["chat_notice", "llm"])])[0].tags
+            for type_ in ("raid", "gift", "sub", "bits", "donation", "thanks")]
+    assert tags == [["raid"], ["subs"], ["subs"], ["bits"], ["donation"], ["community"]]
+
+
+def test_chat_cut_short_by_twitch_is_not_saved(monkeypatch, tmp_path):
+    edge = {"cursor": "1", "node": {"id": "a", "contentOffsetSeconds": 1,
+                                    "message": {"fragments": [{"text": "hi"}]}}}
+    pages = [{"data": {"video": {"comments": {"pageInfo": {"hasNextPage": True},
+                                              "edges": [edge]}}}},
+             {"errors": [{"message": "service timeout"}], "data": {"video": None}}]
+    monkeypatch.setattr(twitch, "_post", lambda body: pages.pop(0))
+    vod = twitch.Vod(id="1", title="t", created_at="2026-11-14T18:00:00Z", length=60)
+    with pytest.raises(twitch.TwitchError):
+        twitch.download_chat(vod, tmp_path / "chat.json")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_last_used_copy_of_a_video_comes_last(tmp_path):
+    class Project:
+        def path(self, name):
+            return tmp_path / name
+
+    a, b = tmp_path / "a.mp4", tmp_path / "b.mp4"
+    for video in (a, b, a):
+        sync.remember_video(Project(), video)
+    assert sync._list_videos(Project()) == [str(b.resolve()), str(a.resolve())]
+
+
+def test_a_vod_is_not_lined_up_with_itself(tmp_path, monkeypatch):
+    from stream_log.engine.config import Paths
+    from stream_log.engine.project import create_project
+
+    monkeypatch.setenv("STREAM_LOG_HOME", str(tmp_path))
+    create_project(Paths(tmp_path), "one", {"started_at": 1})
+    with pytest.raises(ValueError, match="same VOD"):
+        sync.compute("one", "one", None, None, lambda event: None)

@@ -181,7 +181,7 @@ The window does the same through `run` with the Settings values. `relist <projec
 
 ### 5.4 Retraining the game detector
 
-`backend/tools/train_screens.py` (see its docstring): embed hand-labelled VODs (`--embed`), run the leave-one-VOD-out check, write `screens.npz`. Labels and embeddings stay in `local/`, outside git.
+`backend/tools/train_screens.py` (see its docstring): from hand labels and frame embeddings (`games.frame_embeddings`), it runs the leave-one-VOD-out check and writes `screens.npz`. Labels and embeddings stay in `local/`, outside git.
 
 ---
 

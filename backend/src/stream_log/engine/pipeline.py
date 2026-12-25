@@ -7,6 +7,9 @@ stale.
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -21,7 +24,7 @@ from stream_log.engine.config import Paths
 from stream_log.engine.hardware import choose_tier, detect
 from stream_log.engine.ingest import chat as chatlib
 from stream_log.engine.ingest import sources
-from stream_log.engine.llm import find_llm
+from stream_log.engine.llm import URL_ENV, find_llm
 from stream_log.engine.media import make_proxy, make_sprite, probe, waveform_peaks
 from stream_log.engine.models import load_manifest, require
 from stream_log.engine.models.manifest import ROLES
@@ -87,8 +90,13 @@ def import_chat(
         chat_file, vod_start=chat_start, duration=meta["media"]["duration"]
     )
     chatlib.save_chat(project.path("chat.json"), fmt, str(chat_file), messages)
+    # `imported` is part of the stage keys: the same messages keep it, so a stopped run goes on
+    # where it was.
+    digest = hashlib.sha256(json.dumps([m.to_dict() for m in messages]).encode()).hexdigest()[:16]
+    before = meta.get("chat") or {}
+    imported = before["imported"] if before.get("digest") == digest else time.time()
     project.update_meta(chat={"format": fmt, "origin": str(chat_file), "messages": len(messages),
-                              "imported": time.time()})
+                              "imported": imported, "digest": digest})
     log(f"chat: {len(messages)} messages ({fmt})")
     return len(messages)
 
@@ -413,14 +421,17 @@ def resolve_panel(paths: Paths, project: Project, settings: Settings, log: Log) 
     `settings.llm_models` for every role), else a server already running."""
     from stream_log.engine.llm_server import find_exe
 
-    if settings.llm_url:
-        client = find_llm(settings.llm_url, settings.llm_model)
+    url = settings.llm_url or os.environ.get(URL_ENV)
+    if url:
+        client = find_llm(url, settings.llm_model)
         if client is None:
-            log(f"LLM: nothing answers at {settings.llm_url}, LLM steps skipped")
+            log(f"LLM: nothing answers at {url}, LLM steps skipped")
             return Panel()
         log(f"LLM: {client.label} (your server)")
         return _alone(external_member(client))
     manifest = load_manifest()
+    if manifest.user_error:
+        log(f"[yellow]{manifest.user_error}[/]")
     tier = choose_tier(detect(paths.home))
     preset = manifest.tiers[tier]
     mode = settings.mode or preset.default_mode

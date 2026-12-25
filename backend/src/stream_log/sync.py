@@ -236,8 +236,10 @@ def remember_video(project, video: Path, list_dir: Path | None = None) -> None:
     stored = _videos_record(project)
     videos = stored.setdefault("videos", [])
     target = str(Path(video).resolve())
-    changed = target not in videos
+    changed = videos[-1:] != [target]  # the last one is the latest used
     if changed:
+        if target in videos:
+            videos.remove(target)
         videos.append(target)
     if list_dir is not None:
         folders = stored.setdefault("list_dirs", {})
@@ -287,6 +289,8 @@ def compute(a_ref: str, b_ref: str, label_a: str | None, label_b: str | None,
 
     paths = get_paths()
     pa, pb = _project_for(paths, a_ref), _project_for(paths, b_ref)
+    if pa.id == pb.id:
+        raise ValueError("both are the same VOD: choose the other stream's video")
     label_a, label_b = label_a or label_of(pa), label_b or label_of(pb)
     sa, sb = pa.meta.get("started_at"), pb.meta.get("started_at")
     if not (sa and sb):  # checked before reading hours of audio
