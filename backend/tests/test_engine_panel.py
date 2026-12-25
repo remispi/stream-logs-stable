@@ -175,6 +175,18 @@ def test_a_changed_input_is_extracted_again(server, tmp_path):
     assert loads == ["a"] * 5
 
 
+def test_a_run_with_failed_calls_is_tried_again(server, tmp_path, monkeypatch):
+    loads = []
+    member = _members(server, loads)[:1]
+    monkeypatch.delitem(EVENTS, "a")  # the server drops the call
+    failed = run_panel(member, CHAPTERS, LINES, {}, [], cache_dir=tmp_path)
+    assert failed["errors"] and not failed["events"]
+    monkeypatch.undo()
+    result = run_panel(member, CHAPTERS, LINES, {}, [], cache_dir=tmp_path)
+    assert loads == ["a", "a"]
+    assert result["events"] and not result["errors"]
+
+
 def test_only_the_model_whose_summary_is_kept_writes_one(server, tmp_path, monkeypatch):
     from stream_log.engine import panel
 

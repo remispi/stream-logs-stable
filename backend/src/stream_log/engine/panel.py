@@ -345,7 +345,8 @@ def run_panel(
         if cache_dir is None:
             return None
         data = read_cache(cache_dir / f"{member.id}.json")
-        return data if data.get("key") == key_of(member) else None
+        # A run with failed calls is not finished: the next one tries again.
+        return data if data.get("key") == key_of(member) and not data.get("errors") else None
 
     def store_run(member: PanelMember, data: dict) -> None:
         if cache_dir is not None:
