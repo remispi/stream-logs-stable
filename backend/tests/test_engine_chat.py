@@ -22,6 +22,8 @@ from stream_log.engine.ingest.chat import (
         ("subguy", "subguy subscribed at Tier 1. They've subscribed for 3 months!", 0, "sub"),
         ("subguy", "subguy subscribed with Prime.", 0, "sub"),
         ("giver", "giver is gifting 5 Tier 1 Subs to the community!", 0, "gift"),
+        ("AnAnonymousGifter", "An anonymous user gifted a Tier 1 sub to ann!", 0, "gift"),
+        ("viewer", "who gifted 10 subs?", 0, "message"),
         ("StreamElements", "bigfan just tipped $5.00!", 0, "donation"),
         ("StreamElements", "SomeStreamer just raided the channel with 34 viewers", 0, "raid"),
         ("Nightbot", "Follow on twitter!", 0, "bot"),

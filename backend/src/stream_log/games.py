@@ -20,6 +20,8 @@ from pathlib import Path
 
 import numpy as np
 
+from stream_log.engine.signals.visual import viterbi
+
 STEP = 10  # seconds between frames (= the analysis's MODE_STEP, the proxy keyframe rate)
 STATES = ("game", "loading", "lobby", "other")
 GAME, LOADING, LOBBY, OTHER = range(4)
@@ -59,26 +61,6 @@ def screen_probs(embeddings: np.ndarray, clf: dict) -> np.ndarray:
     return p / p.sum(axis=1, keepdims=True)
 
 
-def viterbi(probs: np.ndarray, stay: float = STAY) -> np.ndarray:
-    steps, states = probs.shape
-    if steps == 0:
-        return np.zeros(0, dtype=int)
-    move = (1 - stay) / (states - 1)
-    log_trans = np.log(np.full((states, states), move) + np.eye(states) * (stay - move))
-    log_emit = np.log(probs + 1e-6)
-    score = np.log(np.full(states, 1 / states)) + log_emit[0]
-    back = np.empty((steps, states), dtype=np.intp)
-    for t in range(1, steps):
-        candidates = score[:, None] + log_trans
-        back[t] = candidates.argmax(axis=0)
-        score = candidates.max(axis=0) + log_emit[t]
-    path = np.empty(steps, dtype=int)
-    path[-1] = int(score.argmax())
-    for t in range(steps - 1, 0, -1):
-        path[t - 1] = back[t, path[t]]
-    return path
-
-
 def _runs(path: np.ndarray, state: int) -> list[tuple[int, int]]:
     """[start, end) index runs where `path == state`."""
     out, start = [], None
@@ -96,8 +78,8 @@ def games_from_path(path: np.ndarray, step: int = STEP) -> list[dict]:
     merged: list[list[int]] = []
     for start, end in runs:
         if merged:
-            gap = path[merged[-1][1]:start]
-            separated = max((len(r) for r in _split(gap)), default=0) >= SEPARATOR_STEPS
+            screens = np.isin(path[merged[-1][1]:start], (LOADING, LOBBY))
+            separated = any(b - a >= SEPARATOR_STEPS for a, b in _runs(screens, True))
             if not separated and (start - merged[-1][1]) * step <= MAX_BREAK:
                 merged[-1][1] = end
                 continue
@@ -106,27 +88,8 @@ def games_from_path(path: np.ndarray, step: int = STEP) -> list[dict]:
     for start, end in merged:
         if (end - start) * step < MIN_GAME:
             continue
-        loading = None
-        before = path[max(0, start - 18):start]  # a loading screen up to 3 min before
-        hits = np.flatnonzero(before == LOADING)
-        if len(hits):
-            loading = (start - len(before) + int(hits[0])) * step
-        games.append({"start": start * step, "end": end * step, "loading": loading})
+        games.append({"start": start * step, "end": end * step})
     return games
-
-
-def _split(gap: np.ndarray) -> list[np.ndarray]:
-    """Runs of lobby/loading frames inside a break."""
-    out, current = [], []
-    for value in gap:
-        if value in (LOADING, LOBBY):
-            current.append(value)
-        elif current:
-            out.append(np.array(current))
-            current = []
-    if current:
-        out.append(np.array(current))
-    return out
 
 
 def he_share(lines: list[dict], start: float, end: float) -> float | None:
@@ -185,7 +148,7 @@ def detect(paths, project, progress: Progress | None = None,
     embeddings = frame_embeddings(paths.models, proxy)
     if progress:
         progress(0.8, "classifying screens")
-    path = viterbi(screen_probs(embeddings, clf))
+    path = viterbi(screen_probs(embeddings, clf), STAY)
     games = games_from_path(path)
     states = "".join("GLHO"[s] for s in path)
     from stream_log.engine.project import write_json

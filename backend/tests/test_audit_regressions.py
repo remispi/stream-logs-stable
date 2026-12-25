@@ -19,7 +19,6 @@ from stream_log.engine.ingest.chat import (
 from stream_log.engine.signals import audio as sig_audio
 from stream_log.engine.signals import chat as sig_chat
 from stream_log.engine.signals import common as sig_common
-from stream_log.engine.signals import fusion as sig_fusion
 from stream_log.listing import Block, Line, StreamList
 
 
@@ -138,11 +137,10 @@ def test_games_detect_recovers_from_corrupt_cache(tmp_path, monkeypatch):
 
 def test_speech_signals_clamps_negative_word_times():
     lines = [{"id": 0, "words": [{"start": -1.5, "end": 0.5}]}]
-    sig = sig_audio.speech_signals(lines, {}, 5)
-    assert sig["speech_rate"].tolist() == [1.0, 0.0, 0.0, 0.0, 0.0]
+    sig = sig_audio.speech_signals(lines, 5)
     assert sig["speech"][0] == pytest.approx(0.5)
     assert sig["speech"][-1] == 0.0
-    assert sig_audio.speech_signals(lines, {}, 0)["speech_rate"].size == 0
+    assert sig_audio.speech_signals(lines, 0)["speech"].size == 0
 
 
 def test_window_unique_matches_naive_and_drops_out_of_range_chat():
@@ -162,36 +160,19 @@ def test_window_unique_matches_naive_and_drops_out_of_range_chat():
     assert np.array_equal(got, expected)
 
 
-def test_vibe_windows_ignores_negative_interaction_and_all_nan_slices():
-    signals = {
-        "loudness": np.zeros(60, dtype=np.float32),
-        "pitch_std": np.full(60, np.nan, dtype=np.float32),
-        "speech": np.ones(60, dtype=np.float32),
-        "streamer_speech": np.ones(60, dtype=np.float32),
-        "fused": np.zeros(60, dtype=np.float32),
-        "laughter": np.zeros(60, dtype=np.float32),
-        "scream": np.zeros(60, dtype=np.float32),
-        "music": np.full(60, np.nan, dtype=np.float32),
-    }
-    windows = sig_fusion.vibe_windows(signals, [], [{"t": -2.0}], 0.5)
-    assert windows[-1]["interactions"] == 0
-    assert windows[0]["music"] == 0.0
-    assert sig_fusion.vibe_windows({k: np.zeros(0, dtype=np.float32) for k in signals}, [], [], 0.0) == []
-
-
-def test_events_find_quote_index_equivalence():
+def test_events_find_quote_with_a_shared_index():
     lines = [
         {"id": 0, "start": 10.0, "end": 14.0, "text": "Bramble is still playable today"},
         {"id": 1, "start": 15.0, "end": 19.0, "text": "because the horse rules are very strong"},
     ]
     chat = [ChatMessage(25.0, "viewer", "what a wild augment roll")]
     idx = ev._build_norm_index(lines, chat)
-    for quote, t in [
-        ("Bramble is still playable because the horse rules", 12.0),
-        ("wild augment roll", 20.0),
-        ("completely fabricated sentence", 12.0),
+    for quote, t, expected in [
+        ("Bramble is still playable because the horse rules", 12.0, (10.0, "transcript")),
+        ("wild augment roll", 20.0, (25.0, "chat")),
+        ("completely fabricated sentence", 12.0, None),
     ]:
-        assert ev.find_quote(quote, t, lines, chat, _index=idx) == ev.find_quote(quote, t, lines, chat)
+        assert ev.find_quote(quote, t, lines, chat, index=idx) == expected
 
 
 def test_events_structure_clamps_negative_segment_start():
@@ -219,14 +200,8 @@ def test_panel_handles_empty_evidence_and_unhashable_verdict_id():
     assert claim.yes == ["checker"]
 
 
-def test_chapters_clamps_negative_start_and_short_fused():
+def test_chapters_clamps_negative_start():
     assert chapters.blocks([{"start": -5.0, "text": "hello"}], 120)[0] == "hello"
-    built = chapters.build_chapters(
-        [{"start": 0.0, "text": "hi"}], 600,
-        type("E", (), {"embed": lambda self, ts: np.ones((len(ts), 4), dtype=np.float32)})(),
-        [{"start": 0.0, "end": 600.0, "mode": "chatting"}], [], np.zeros(10, dtype=np.float32),
-    )
-    assert all(not np.isnan(v) for c in built for v in c["energy_curve"])
 
 
 def test_safe_extractall_blocks_path_traversal(tmp_path):

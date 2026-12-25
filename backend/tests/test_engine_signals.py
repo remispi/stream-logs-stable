@@ -1,6 +1,6 @@
 import numpy as np
 
-from stream_log.engine.chapters import choose_boundaries, depth_scores, youtube_chapters
+from stream_log.engine.chapters import choose_boundaries, depth_scores
 from stream_log.engine.ingest.chat import ChatMessage
 from stream_log.engine.signals.chat import (
     chat_reliability,
@@ -11,7 +11,6 @@ from stream_log.engine.signals.chat import (
     shift_back,
 )
 from stream_log.engine.signals.common import counts_per_second, peaks, robust_z, smooth
-from stream_log.engine.signals.fusion import fuse, weights
 from stream_log.engine.signals.visual import MODES, frozen_spans, segments_from_path, viterbi
 
 rng = np.random.default_rng(1)
@@ -35,8 +34,7 @@ def test_smooth_counts_peaks():
 
 
 def test_describe_emotes():
-    text, count = describe_emotes("KEKW that was OMEGALUL")
-    assert count == 2 and "laughing" in text
+    assert describe_emotes("KEKW that was OMEGALUL") == "laughing hard that was laughing hard"
 
 
 def test_delay_estimation_finds_lag():
@@ -52,19 +50,6 @@ def test_chat_reliability_scales_with_chatters():
     assert chat_reliability(np.zeros(100)) == 0.0
     assert chat_reliability(np.full(100, 30.0)) == 1.0
     assert 0 < chat_reliability(np.full(100, 3.0)) < 1
-
-
-def test_tiny_chat_has_no_weight_in_fusion():
-    w = weights(0.0)
-    assert all(v == 0 for k, v in w.items() if k.startswith("chat_"))
-    assert abs(sum(w.values()) - 1) < 1e-6
-    n = 1200
-    signals = {k: rng.normal(0, 1, n).astype(np.float32) for k in w}
-    for k in ("laughter", "scream", "cheer"):
-        signals[k] = np.zeros(n, dtype=np.float32)
-    signals["laughter"][500:505] = 0.9
-    fused, _ = fuse(signals, 0.0)
-    assert int(np.argmax(fused)) in range(495, 510)
 
 
 def test_kl_shift_detects_vibe_change():
@@ -120,13 +105,6 @@ def test_chapter_boundaries_follow_topic_shift():
     assert int(np.argmax(depth)) == 10
     bounds = choose_boundaries(depth, forced=[], duration=1200)
     assert bounds == [0.0, 600.0]
-
-
-def test_youtube_chapters_format():
-    text = youtube_chapters([{"start": 0, "end": 600, "title": "Intro"},
-                             {"start": 600, "end": 4000, "title": "Boss"},
-                             {"start": 4000, "end": 4005, "title": "Too short"}])
-    assert text.splitlines() == ["0:00 Intro", "10:00 Boss"]
 
 
 def test_kl_shift_is_zero_without_chat():

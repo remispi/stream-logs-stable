@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import re
 
-# Hesitation sounds only. Discourse markers ("like", "you know") need context, so the LLM handles
-# those later.
+# Hesitation sounds only. Discourse markers ("like", "you know") need context, so they stay
+# as ordinary words.
 FILLERS = {
     "um", "umm", "uhm", "uh", "uhh", "er", "erm", "ah", "ahh", "eh", "hmm", "hm", "mm", "mmm",
 }

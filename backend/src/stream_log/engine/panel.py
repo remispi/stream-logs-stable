@@ -72,13 +72,18 @@ def managed_member(entry, models_root: Path, exe: Path, logs: Path) -> PanelMemb
 # ---------------------------------------------------------------------- pass 1: extraction
 
 
-def extraction_key(member: PanelMember, chapters: list[dict], lines: list[dict]) -> str:
-    """Cache key for one model's extraction, so an interrupted run resumes per model."""
+def extraction_key(member: PanelMember, chapters: list[dict], lines: list[dict],
+                   tags: dict[int, str], chat: list[ChatMessage], note: str) -> str:
+    """Cache key for one model's extraction, so an interrupted run resumes per model. Covers
+    everything `extract` reads."""
     digest = hashlib.sha256()
-    digest.update(json.dumps([PROMPT_VERSION, member.id, member.identity,
-                              [(c["id"], c["start"], c["end"]) for c in chapters]]).encode())
+    digest.update(json.dumps([PROMPT_VERSION, member.id, member.identity, note,
+                              [(c["id"], c["start"], c["end"], c["title"], c["mode"], c["game"])
+                               for c in chapters]]).encode())
     for line in lines:
-        digest.update(f"{line['start']}|{line['text']}\n".encode())
+        digest.update(f"{line['start']}|{tags.get(line['id'])}|{line['text']}\n".encode())
+    for message in chat:
+        digest.update(f"{message.t}|{message.text}\n".encode())
     return digest.hexdigest()[:16]
 
 
@@ -87,10 +92,8 @@ def extract(llm: LlmClient, chapters: list[dict], lines: list[dict], tags: dict[
     errors: list[str] = []
     titled = copy.deepcopy(chapters)
     llm_titles(llm, titled, lines, tags, note, errors)
-    summary = stream_summary(llm, titled, errors)
     events, dropped = llm_events(llm, chapters, lines, tags, chat, note, errors)
     return {
-        "summary": summary,
         "chapters": {c["id"]: {"title": c["title"], "summary": c.get("summary"),
                                "activity": c.get("activity")}
                      for c in titled if c.get("summary") is not None},
@@ -335,16 +338,20 @@ def run_panel(
     steps = len(members) * 2
     done = 0
 
+    def key_of(member: PanelMember) -> str:
+        return extraction_key(member, chapters, lines, tags, chat, note)
+
     def cached_run(member: PanelMember) -> dict | None:
         if cache_dir is None:
             return None
         data = read_cache(cache_dir / f"{member.id}.json")
-        return data if data.get("key") == extraction_key(member, chapters, lines) else None
+        # A run with failed calls is not finished: the next one tries again.
+        return data if data.get("key") == key_of(member) and not data.get("errors") else None
 
     def store_run(member: PanelMember, data: dict) -> None:
         if cache_dir is not None:
             cache_dir.mkdir(parents=True, exist_ok=True)
-            data = {**data, "key": extraction_key(member, chapters, lines)}
+            data = {**data, "key": key_of(member)}
             write_json(cache_dir / f"{member.id}.json", data, indent=None)
 
     def prepare_checks() -> None:
@@ -356,6 +363,8 @@ def run_panel(
         log(f"panel: {len(clusters)} distinct events, {agreed} found by 2+ models, "
             f"{len(claims)} claims to cross-check")
 
+    single = len(members) == 1  # nothing to cross-check: it writes the summary right away
+
     # Pass 1 (extraction) for every model; the last one also starts pass 2 while loaded.
     for index, member in enumerate(members):
         last = index == len(members) - 1
@@ -363,7 +372,7 @@ def run_panel(
         if cached is not None:
             runs[member.id] = cached
             log(f"{member.id}: extraction cached")
-        if cached is not None and not (last and len(members) > 1):
+        if cached is not None and (cached.get("summary") if single else not last):
             done += 1
             continue
         with member.session() as llm:
@@ -373,14 +382,19 @@ def run_panel(
                 store_run(member, runs[member.id])
                 log(f"{member.id}: {len(runs[member.id]['events'])} events "
                     f"({runs[member.id]['grounding_dropped']} failed the quote check)")
+            if single:
+                run = runs[member.id]
+                titled = [{**c, **run["chapters"].get(c["id"], {})} for c in chapters]
+                run["summary"] = stream_summary(llm, titled, errors)
+                store_run(member, run)
             done += 1
-            if last and len(members) > 1:
+            if last and not single:
                 prepare_checks()
                 progress(done / steps, f"{member.id}: cross-checking")
                 check(llm, member.id, claims, chapters, lines, tags, errors)
                 done += 1
 
-    if len(members) == 1:
+    if single:
         prepare_checks()
         summary = runs[order[0]].get("summary")
 

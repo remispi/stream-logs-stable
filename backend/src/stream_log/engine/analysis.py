@@ -1,4 +1,4 @@
-"""The later analysis stages: signals -> modes -> fusion/vibe -> chapters -> llm -> events.
+"""The later analysis stages: signals -> modes -> fusion -> chapters -> llm -> events.
 
 Registered in `pipeline.STAGES` after the transcript and voice stages, with the same caching rules.
 """
@@ -69,7 +69,7 @@ def audio_signals_run(ctx) -> None:
     lines = read_json(project.path("transcript.json"))["lines"]
     ctx.progress(0.0, "loudness and pitch")
     signals = prosody(wav, duration)
-    signals |= speech_signals(lines, speaker_tags(project), duration)
+    signals |= speech_signals(lines, duration)
     events = SoundEvents(_model_dir(ctx.paths.models, SOUND_EVENT_MODEL))
     signals |= events.run(wav, duration, ctx.progress)
     save_npz(project, "audio_signals.npz", signals)
@@ -157,13 +157,12 @@ def visual_run(ctx) -> None:
                                                "segments": segments, "frozen": frozen})
 
 
-# ---------------------------------------------------------------------- fusion + vibe
+# ---------------------------------------------------------------------- fusion
 
 
 def fusion_run(ctx) -> None:
-    from stream_log.engine.chapters import lore
     from stream_log.engine.signals.chat import chat_reliability, estimate_delay, shift_back
-    from stream_log.engine.signals.fusion import arousal, fuse, vibe_mix, vibe_windows
+    from stream_log.engine.signals.fusion import arousal
 
     project = ctx.project
     signals = load_npz(project, "audio_signals.npz")
@@ -176,21 +175,11 @@ def fusion_run(ctx) -> None:
         signals[key] = shift_back(values[:duration], delay)
     signals["motion"] = visual["motion"][:duration]
     reliability = chat_reliability(chat["chat_unique"])
-    signals["fused"], weights = fuse(signals, reliability)
     signals["arousal"] = energy
     save_npz(project, "signals.npz", signals)
-
-    segments = read_json(project.path("segments.json"))["segments"]
-    interactions = read_json(project.path("chat_interactions.json"))
-    windows = vibe_windows(signals, segments, interactions, reliability)
-    messages = chatlib.read_saved_chat(project.path("chat.json"))
-    lines = read_json(project.path("transcript.json"))["lines"]
     write_json(project.path("vibe.json"), {
         "chat_delay": delay, "chat_delay_correlation": round(corr, 3),
-        "chat_reliability": round(reliability, 3), "weights": weights,
-        "mix": vibe_mix(windows), "windows": windows,
-        "lore": lore(lines, [m.text for m in messages if m.kind == "message"]),
-    }, indent=None)
+        "chat_reliability": round(reliability, 3)}, indent=None)
 
 
 # ---------------------------------------------------------------------- chapters
@@ -245,8 +234,8 @@ def chapters_run(ctx) -> None:
     lines = read_json(project.path("transcript.json"))["lines"]
     signals = load_npz(project, "signals.npz")
     segments = read_json(project.path("segments.json"))["segments"]
-    chapters = build_chapters(lines, len(signals["fused"]), text_embedder(ctx), segments,
-                              project.meta.get("chapters") or [], signals["fused"])
+    chapters = build_chapters(lines, len(signals["loudness"]), text_embedder(ctx), segments,
+                              project.meta.get("chapters") or [])
     write_json(project.path("chapters.json"), {"chapters": chapters})
 
 
@@ -331,7 +320,7 @@ def events_run(ctx) -> None:
     chapters, _, llm = final_chapters(project)
     vibe = read_json(project.path("vibe.json"))
     interactions = read_json(project.path("chat_interactions.json"))
-    duration = float(len(signals["fused"]))
+    duration = float(len(signals["loudness"]))
     twitch_chapters = project.meta.get("chapters") or []
     by_id = {line["id"]: line for line in lines}
     tts_lines = [by_id[i] for i, tag in tags.items() if tag == "tts" and i in by_id]
@@ -350,6 +339,3 @@ def events_run(ctx) -> None:
     found += llm["events"]
     events = ev.finish(ev.merge_events(found), chapters)
     write_json(project.path("events.json"), {"events": events, "llm_models": llm["models"]})
-
-
-# ---------------------------------------------------------------------- moments (Stage B)

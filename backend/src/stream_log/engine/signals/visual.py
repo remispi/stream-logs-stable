@@ -61,15 +61,13 @@ def rgb_frames(proxy: Path, step: int = MODE_STEP, size: int = 224) -> np.ndarra
 
 
 def motion_signals(frames: np.ndarray, duration: int) -> dict[str, np.ndarray]:
-    """Mean absolute frame difference (motion) and scene-cut indicator per second."""
+    """Mean absolute frame difference per second."""
     motion = np.zeros(duration, dtype=np.float32)
     if len(frames) > 1:
         diffs = np.abs(np.diff(frames.astype(np.int16), axis=0)).mean(axis=(1, 2)) / 255.0
         n = min(len(diffs), duration - 1)
         motion[1 : n + 1] = diffs[:n]
-    baseline = np.median(motion) if len(motion) else 0.0
-    cut = (motion > max(0.15, baseline * 4)).astype(np.float32)
-    return {"motion": motion, "scene_cut": cut}
+    return {"motion": motion}
 
 
 def frozen_spans(motion: np.ndarray, min_seconds: int = 10) -> list[tuple[int, int]]:
@@ -88,7 +86,8 @@ def frozen_spans(motion: np.ndarray, min_seconds: int = 10) -> list[tuple[int, i
     return spans
 
 
-def mode_probabilities(siglip, frames: np.ndarray) -> np.ndarray:
+def mode_probabilities(siglip, frames: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(frames x MODES) probabilities, and the frames' embeddings."""
     prompts = [(mode, p) for mode in MODES for p in MODE_PROMPTS[mode]]
     text = siglip.embed_text([p for _, p in prompts])
     images = siglip.embed_images(frames)

@@ -10,18 +10,6 @@
 # ---------------------------------------------------------------- speech recognition
 
 [[model]]
-id = "whisper-tiny-en"
-kind = "asr"
-runtime = "ctranslate2"
-source = "hf:Systran/faster-whisper-tiny.en"
-size_gb = 0.08
-license = "MIT"
-license_verified = false
-commercial_ok = true
-phase = 0
-purpose = "GPU smoke test only"
-
-[[model]]
 id = "whisper-large-v3-turbo"
 kind = "asr"
 runtime = "ctranslate2"
@@ -98,30 +86,6 @@ phase = 1
 purpose = "Speaker embeddings for voice enrollment and speaker tags (Kaldi fbank input)"
 
 [[model]]
-id = "pyannote-diarization"
-kind = "speaker"
-runtime = "torch"
-source = ""
-size_gb = 0.1
-license = "gated on Hugging Face — verify"
-license_verified = false
-commercial_ok = false
-phase = 1
-purpose = "Optional better diarization for guests"
-
-[[model]]
-id = "emotion2vec-plus"
-kind = "audio-emotion"
-runtime = "onnx"
-source = "hf:emotion2vec/emotion2vec_plus_base"
-size_gb = 0.4
-license = "verify"
-license_verified = false
-commercial_ok = false
-phase = 2
-purpose = "Voice emotion of the streamer"
-
-[[model]]
 id = "audio-events"
 kind = "audio-events"
 runtime = "onnx"
@@ -133,30 +97,6 @@ license_verified = false
 commercial_ok = true
 phase = 2
 purpose = "Laughter, screams, cheering, music detection (AST, AudioSet 527 classes)"
-
-[[model]]
-id = "deepfilternet"
-kind = "denoise"
-runtime = "onnx"
-source = "github:Rikorose/DeepFilterNet"
-size_gb = 0.01
-license = "MIT OR Apache-2.0"
-license_verified = false
-commercial_ok = true
-phase = 2
-purpose = "Denoise IRL audio before analysis"
-
-[[model]]
-id = "demucs"
-kind = "separation"
-runtime = "torch"
-source = "pypi:demucs"
-size_gb = 0.3
-license = "MIT"
-license_verified = false
-commercial_ok = true
-phase = 2
-purpose = "Optional voice / game-audio separation on candidate regions"
 
 # ---------------------------------------------------------------- text & chat
 
@@ -201,38 +141,10 @@ commercial_ok = true
 phase = 2
 purpose = "Stream-mode detection, game events, custom visual events"
 
-[[model]]
-id = "rapidocr"
-kind = "ocr"
-runtime = "onnx"
-source = "pypi:rapidocr"
-size_gb = 0.02
-license = "Apache-2.0"
-license_verified = false
-commercial_ok = true
-phase = 2
-purpose = "Large on-screen text (YOU DIED, VICTORY)"
-
-[[model]]
-id = "yunet"
-kind = "face"
-runtime = "onnx"
-source = "hf:opencv/face_detection_yunet"
-files = ["face_detection_yunet_2023mar.onnx", "LICENSE", "yunet.py"]
-size_gb = 0.001
-license = "MIT"
-license_verified = false
-commercial_ok = true
-phase = 4
-purpose = "Face detection for reframing and facecam auto-detect"
-
 # ---------------------------------------------------------------- LLMs (GGUF, llama.cpp)
 # GGUF repos and sizes checked on Hugging Face 2026-11-01; licence = the official repo's licence
 # tag. Vision-capable models also fetch their F16 vision projector (mmproj) for frame judging.
 # Too big for the high tier (checked): Qwen3.8-Flash-Next (180B), DeepSeek-V4.1-Flash (763B).
-# train_base: the full-precision repo a LoRA is trained on (Tools > Training > Fine-tune). Only
-# the dense 12-14B models have one: in 4-bit, 27B and the MoE models don't leave room to train
-# on a 16 GB GPU.
 
 [[model]]
 id = "qwen3.8-27b"
@@ -311,8 +223,6 @@ kind = "llm"
 runtime = "llama.cpp"
 source = "hf:unsloth/gemma-4-12b-it-GGUF"
 files = ["gemma-4-12b-it-UD-Q4_K_XL.gguf", "mmproj-F16.gguf"]
-# Full bf16 weights (23.9 GB, ungated mirror) for LoRA fine-tuning in the app (QLoRA fits 16 GB).
-train_base = "unsloth/gemma-4-12b-it"
 size_gb = 8.3
 license = "Apache-2.0"
 license_verified = true
@@ -341,8 +251,6 @@ kind = "llm"
 runtime = "llama.cpp"
 source = "hf:unsloth/Ministral-3-14B-Instruct-2512-GGUF"
 files = ["Ministral-3-14B-Instruct-2512-UD-Q4_K_XL.gguf", "mmproj-F16.gguf"]
-# bf16 weights (27.9 GB); Mistral's own repo is FP8, which bitsandbytes can't train on.
-train_base = "unsloth/Ministral-3-14B-Instruct-2512"
 size_gb = 9.2
 license = "Apache-2.0"
 license_verified = true

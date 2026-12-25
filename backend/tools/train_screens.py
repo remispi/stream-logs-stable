@@ -8,7 +8,6 @@ Labels are a JSON list, one entry per VOD:
 Everything else is "other". Frames within 30 s of a labelled boundary are left out of training.
 
     python tools/train_screens.py labels.json            # leave-one-VOD-out check, then train
-    python tools/train_screens.py labels.json --embed P1.mp4=out1.npy ...   # make embeddings first
 """
 
 from __future__ import annotations
@@ -22,6 +21,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from stream_log import games
+from stream_log.engine.signals.visual import viterbi
 
 SCALE = 10.0
 MARGIN = 0.5  # minutes
@@ -76,7 +76,7 @@ def main() -> None:
         w, b = train(np.concatenate([d[1][d[3]] for d in rest]) * SCALE,
                      np.concatenate([d[2][d[3]] for d in rest]))
         clf = {"w": w, "b": b, "scale": SCALE, "version": "check"}
-        path = games.viterbi(games.screen_probs(emb, clf))
+        path = viterbi(games.screen_probs(emb, clf), games.STAY)
         truth, _ = frame_labels(entry, len(emb))
         found = [(round(g["start"] / 60, 1), round(g["end"] / 60, 1))
                  for g in games.games_from_path(path)]

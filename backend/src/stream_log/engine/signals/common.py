@@ -49,20 +49,6 @@ def robust_z(x: np.ndarray, window: int = BASELINE_SECONDS, clip: float = 8.0) -
     return np.clip((x - median) / spread, -clip, clip).astype(np.float32)
 
 
-def per_second(values: np.ndarray, times: np.ndarray, duration: int, reducer=np.mean) -> np.ndarray:
-    """Bucket (time, value) samples into whole seconds; empty seconds are NaN."""
-    out = np.full(duration, np.nan, dtype=np.float32)
-    if len(times) == 0:
-        return out
-    seconds = np.clip(times.astype(int), 0, duration - 1)
-    order = np.argsort(seconds, kind="stable")
-    seconds, values = seconds[order], values[order]
-    starts = np.flatnonzero(np.r_[True, np.diff(seconds) > 0])
-    for begin, end in zip(starts, np.r_[starts[1:], len(seconds)], strict=True):
-        out[seconds[begin]] = reducer(values[begin:end])
-    return out
-
-
 def counts_per_second(times: np.ndarray, duration: int) -> np.ndarray:
     if duration <= 0:
         return np.zeros(0, dtype=np.float32)

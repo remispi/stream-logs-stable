@@ -7,6 +7,9 @@ stale.
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -21,8 +24,8 @@ from stream_log.engine.config import Paths
 from stream_log.engine.hardware import choose_tier, detect
 from stream_log.engine.ingest import chat as chatlib
 from stream_log.engine.ingest import sources
-from stream_log.engine.llm import find_llm
-from stream_log.engine.media import make_proxy, make_sprite, probe, waveform_peaks
+from stream_log.engine.llm import URL_ENV, find_llm
+from stream_log.engine.media import make_proxy, probe
 from stream_log.engine.models import load_manifest, require
 from stream_log.engine.models.manifest import ROLES
 from stream_log.engine.panel import PanelMember, external_member, managed_member
@@ -87,8 +90,13 @@ def import_chat(
         chat_file, vod_start=chat_start, duration=meta["media"]["duration"]
     )
     chatlib.save_chat(project.path("chat.json"), fmt, str(chat_file), messages)
+    # `imported` is part of the stage keys: the same messages keep it, so a stopped run goes on
+    # where it was.
+    digest = hashlib.sha256(json.dumps([m.to_dict() for m in messages]).encode()).hexdigest()[:16]
+    before = meta.get("chat") or {}
+    imported = before["imported"] if before.get("digest") == digest else time.time()
     project.update_meta(chat={"format": fmt, "origin": str(chat_file), "messages": len(messages),
-                              "imported": time.time()})
+                              "imported": imported, "digest": digest})
     log(f"chat: {len(messages)} messages ({fmt})")
     return len(messages)
 
@@ -155,8 +163,7 @@ def resolve_asr_model(paths: Paths, requested: str | None) -> str:
 
 def _media_outputs(ctx: StageContext) -> list[str]:
     has_video = ctx.project.meta["media"].get("width") is not None
-    visual = ["proxy.mp4", "sprite.jpg"] if ctx.settings.proxy and has_video else []
-    return ["audio.wav", "peaks.json", *visual]
+    return ["audio.wav", *(["proxy.mp4"] if ctx.settings.proxy and has_video else [])]
 
 
 def _media_config(ctx: StageContext) -> dict:
@@ -170,7 +177,6 @@ def _media_run(ctx: StageContext) -> None:
     source = project.source_path
     ctx.progress(0.0, "extracting audio")
     extract_wav(source, project.path("audio.wav"), audio_track=meta.get("audio_track", 0))
-    write_json(project.path("peaks.json"), waveform_peaks(project.path("audio.wav")), indent=None)
     if "proxy.mp4" in _media_outputs(ctx):
         ctx.progress(0.2, "encoding 540p proxy")
         from stream_log.engine.media import MediaInfo
@@ -178,9 +184,6 @@ def _media_run(ctx: StageContext) -> None:
         info = MediaInfo(**meta["media"])
         encoder = make_proxy(source, project.path("proxy.mp4"), info,
                              audio_track=meta.get("audio_track", 0))
-        ctx.progress(0.9, "thumbnail sprite")
-        sprite = make_sprite(project.path("proxy.mp4"), project.path("sprite.jpg"), info.duration)
-        write_json(project.path("sprite.json"), sprite)
         ctx.log(f"proxy encoded with {encoder}")
 
 
@@ -334,14 +337,6 @@ def _speakers_config(ctx: StageContext) -> dict:
     }
 
 
-def line_embeddings(project: Project) -> dict[int, np.ndarray]:
-    path = project.path("speaker_embeddings.npz")
-    if not path.exists():
-        return {}
-    with np.load(path) as data:
-        return dict(zip(data["ids"].tolist(), data["vectors"], strict=True))
-
-
 def _speakers_run(ctx: StageContext) -> None:
     from stream_log.engine.speakers.embed import SpeakerEmbedder
     from stream_log.engine.speakers.profiles import load_voice
@@ -405,7 +400,6 @@ STAGES = [
     Stage("llm", 1, _outputs("llm.json"), A.llm_config, A.llm_run),
     Stage("events", 2, _outputs("events.json"), A.events_config, A.events_run),
 ]
-STAGE_NAMES = [stage.name for stage in STAGES]
 
 
 def resolve_panel(paths: Paths, project: Project, settings: Settings, log: Log) -> Panel:
@@ -413,14 +407,17 @@ def resolve_panel(paths: Paths, project: Project, settings: Settings, log: Log) 
     `settings.llm_models` for every role), else a server already running."""
     from stream_log.engine.llm_server import find_exe
 
-    if settings.llm_url:
-        client = find_llm(settings.llm_url, settings.llm_model)
+    url = settings.llm_url or os.environ.get(URL_ENV)
+    if url:
+        client = find_llm(url, settings.llm_model)
         if client is None:
-            log(f"LLM: nothing answers at {settings.llm_url}, LLM steps skipped")
+            log(f"LLM: nothing answers at {url}, LLM steps skipped")
             return Panel()
         log(f"LLM: {client.label} (your server)")
         return _alone(external_member(client))
     manifest = load_manifest()
+    if manifest.user_error:
+        log(f"[yellow]{manifest.user_error}[/]")
     tier = choose_tier(detect(paths.home))
     preset = manifest.tiers[tier]
     mode = settings.mode or preset.default_mode

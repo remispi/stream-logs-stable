@@ -4,7 +4,7 @@
 // (Authenticode-signed by the PSF, checked below) with the backend's locked dependencies
 // (backend/uv.lock) plus the stream_log package, and FFmpeg from this machine's PATH.
 // The CUDA libraries (~2 GB) stay out: the app downloads them on first run
-// with llama.cpp and the models (Settings > first-time setup, `stream_log setup`).
+// with llama.cpp and the models (the first-time setup card, `stream_log setup`).
 //
 //   npm run installer
 

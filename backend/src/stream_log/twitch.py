@@ -185,9 +185,9 @@ def download_chat(vod: Vod, dest: Path, progress: Progress | None = None) -> int
                               "STREAM_LOG_TWITCH_COMMENTS_HASH to its current hash")
         video = (first.get("data") or {}).get("video")
         if video is None or video.get("comments") is None:
-            if not comments:
-                raise TwitchError("Twitch didn't return this VOD's chat")
-            break
+            # Also part-way: half a chat must not be saved as the whole one.
+            raise TwitchError("Twitch didn't return this VOD's chat"
+                              + (f" after {len(comments)} messages" if comments else ""))
         page = video["comments"]
         edges = page.get("edges") or []
         for edge in edges:

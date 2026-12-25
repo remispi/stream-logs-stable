@@ -1,22 +1,18 @@
 import json
 import os
 import re
-import threading
 import time
 from contextlib import contextmanager
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import HTTPServer
 
 import pytest
+from fake_llm import LINES, Handler, serve
 
+from stream_log.engine.ingest.chat import ChatMessage
 from stream_log.engine.llm import LlmClient
 from stream_log.engine.llm_server import find_exe, free_port, runtime_builds
 from stream_log.engine.panel import PanelMember, cluster_events, run_panel, same_event
 
-LINES = [
-    {"id": 0, "start": 10.0, "end": 14.0, "text": "welcome back everyone, today we play elden ring"},
-    {"id": 1, "start": 70.0, "end": 75.0, "text": "I'll be streaming tomorrow at 6 with my friend"},
-    {"id": 2, "start": 130.0, "end": 136.0, "text": "my cat knocked over the plant this morning"},
-]
 CHAPTERS = [{"id": "ch_01", "start": 0.0, "end": 200.0, "title": "Chatting: elden",
              "mode": "chatting", "game": None}]
 
@@ -35,19 +31,7 @@ EVENTS = {
 }
 
 
-class _Panel(BaseHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
-
-    def _send(self, content):
-        body = json.dumps({"choices": [{"finish_reason": "stop",
-                                        "message": {"content": content}}]}).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
+class _Panel(Handler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         model = body["model"]
@@ -55,27 +39,25 @@ class _Panel(BaseHTTPRequestHandler):
                  .get("schema", {}).get("properties", {}))
         user = body["messages"][-1]["content"]
         if "events" in props:
-            self._send(json.dumps({"events": EVENTS[model]}))
+            self._answer(json.dumps({"events": EVENTS[model]}))
         elif "title" in props:
             summary = "Welcome back everyone. They play Auto Chess." if model == "a" else "Hi."
-            self._send(json.dumps({"title": f"Title by {model}", "summary": summary,
-                                   "activity": "banter"}))
+            self._answer(json.dumps({"title": f"Title by {model}", "summary": summary,
+                                     "activity": "banter"}))
         elif "verdicts" in props:
             claims = re.findall(r"^(\d+)\. (.*)$", user.split("Claims:")[1], re.MULTILINE)
             verdicts = [{"id": int(i), "reason": "checked",
                          "supported": not ("Auto Chess" in text or "Cat" in text)}
                         for i, text in claims]
-            self._send(json.dumps({"verdicts": verdicts}))
+            self._answer(json.dumps({"verdicts": verdicts}))
         else:
-            self._send(f"Summary by {model}.")
+            self._answer(f"Summary by {model}.")
 
 
 @pytest.fixture
 def server():
-    httpd = HTTPServer(("127.0.0.1", 0), _Panel)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    yield f"http://127.0.0.1:{httpd.server_port}/v1"
-    httpd.shutdown()
+    with serve(_Panel) as url:
+        yield url
 
 
 def _members(url, loads):
@@ -177,3 +159,48 @@ def test_rejected_title_falls_back_to_next_model():
     sentence = Claim(1, "summary", "ch_01", "a", "Two.", ref=1, no=[("b", "no"), ("c", "no")])
     (chapter,) = apply_chapter_text(CHAPTERS, chosen, [title, sentence])
     assert chapter["title"] == "Good title" and chapter["summary"] == "One."
+
+
+def test_a_changed_input_is_extracted_again(server, tmp_path):
+    loads = []
+    member = _members(server, loads)[:1]
+    chat = [ChatMessage(12.0, "ann", "elden ring!")]
+    run_panel(member, CHAPTERS, LINES, {}, [], cache_dir=tmp_path)
+    run_panel(member, CHAPTERS, LINES, {}, [], cache_dir=tmp_path)
+    assert loads == ["a"]
+    run_panel(member, CHAPTERS, LINES, {}, [], note="About the channel: cats", cache_dir=tmp_path)
+    run_panel(member, CHAPTERS, LINES, {0: "guest"}, [], cache_dir=tmp_path)
+    run_panel(member, CHAPTERS, LINES, {}, chat, cache_dir=tmp_path)
+    run_panel(member, [{**CHAPTERS[0], "mode": "gaming"}], LINES, {}, [], cache_dir=tmp_path)
+    assert loads == ["a"] * 5
+
+
+def test_a_run_with_failed_calls_is_tried_again(server, tmp_path, monkeypatch):
+    loads = []
+    member = _members(server, loads)[:1]
+    monkeypatch.delitem(EVENTS, "a")  # the server drops the call
+    failed = run_panel(member, CHAPTERS, LINES, {}, [], cache_dir=tmp_path)
+    assert failed["errors"] and not failed["events"]
+    monkeypatch.undo()
+    result = run_panel(member, CHAPTERS, LINES, {}, [], cache_dir=tmp_path)
+    assert loads == ["a", "a"]
+    assert result["events"] and not result["errors"]
+
+
+def test_only_the_model_whose_summary_is_kept_writes_one(server, tmp_path, monkeypatch):
+    from stream_log.engine import panel
+
+    asked = []
+    write = panel.stream_summary
+    monkeypatch.setattr(panel, "stream_summary",
+                        lambda llm, *args: asked.append(llm.model) or write(llm, *args))
+    loads = []
+    members = _members(server, loads)
+    run_panel(members, CHAPTERS, LINES, {}, [], cache_dir=tmp_path)
+    assert asked == ["a"]
+    # Alone afterwards (another mode), "a" has its events saved but no summary yet.
+    loads.clear()
+    for _ in range(2):
+        result = run_panel(members[:1], CHAPTERS, LINES, {}, [], cache_dir=tmp_path)
+        assert result["summary"] == "Summary by a."
+    assert loads == ["a"] and asked == ["a", "a"]

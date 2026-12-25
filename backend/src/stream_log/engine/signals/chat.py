@@ -1,7 +1,6 @@
 """Chat signals judged by vibe, not keywords.
 
-Behaviour (rate, unique chatters, message length, caps, emote density, convergence) plus meaning:
-each message gets a vibe distribution from go_emotions and from its embedding's similarity to
+Behaviour (rate, unique chatters) plus meaning: each message gets a vibe distribution from go_emotions and from its embedding's similarity to
 vibe prototypes. Emotes are replaced by short descriptions before embedding so "KEKW" reads as
 laughter. Everything is weighted by how active chat is, so tiny chats never dominate.
 """
@@ -62,8 +61,6 @@ EMOTE_MEANINGS = {
 }
 
 _TOKEN = re.compile(r"\S+")
-_UPPER = re.compile(r"[A-Z]")
-_LETTER = re.compile(r"[A-Za-z]")
 
 MAX_DELAY = 20
 DEFAULT_DELAY = 4  # typical stream latency between the video and chat reacting
@@ -71,40 +68,16 @@ MIN_DELAY_CORRELATION = 0.2
 INTERACTION_LOOKBACK = 60.0
 
 
-def describe_emotes(text: str) -> tuple[str, int]:
-    """Replace known emotes with descriptions; returns (text, emote count)."""
-    count = 0
-    words = []
-    for token in _TOKEN.findall(text):
-        meaning = EMOTE_MEANINGS.get(token.lower())
-        if meaning:
-            count += 1
-            words.append(meaning)
-        else:
-            words.append(token)
-    return " ".join(words), count
-
-
-def message_features(messages: list[ChatMessage]) -> dict[str, np.ndarray]:
-    lengths, caps, emotes = [], [], []
-    for message in messages:
-        text = message.text
-        letters = len(_LETTER.findall(text))
-        caps.append(len(_UPPER.findall(text)) / letters if letters else 0.0)
-        _, known = describe_emotes(text)
-        tokens = max(len(_TOKEN.findall(text)), 1)
-        emotes.append(min((known + len(message.emotes)) / tokens, 1.0))
-        lengths.append(len(text))
-    return {"length": np.array(lengths, dtype=np.float32),
-            "caps": np.array(caps, dtype=np.float32),
-            "emote": np.array(emotes, dtype=np.float32)}
+def describe_emotes(text: str) -> str:
+    """Replace known emotes with descriptions."""
+    return " ".join(EMOTE_MEANINGS.get(token.lower(), token) for token in _TOKEN.findall(text))
 
 
 def vibe_scores(
     messages: list[ChatMessage], embedder, emotions, prototype_embs: np.ndarray | None = None
-) -> tuple[np.ndarray, np.ndarray]:
-    """(N x len(VIBES)) vibe distribution per message, and message embeddings."""
-    texts = [describe_emotes(m.text)[0] or m.text for m in messages]
+) -> np.ndarray:
+    """(N x len(VIBES)) vibe distribution per message."""
+    texts = [describe_emotes(m.text) or m.text for m in messages]
     embs = embedder.embed(texts)
     if prototype_embs is None:
         prototype_embs = prototype_matrix(embedder)
@@ -119,7 +92,7 @@ def vibe_scores(
         if vibe:
             from_emotions[:, VIBES.index(vibe)] += emo[:, column]
     from_emotions /= from_emotions.sum(axis=1, keepdims=True) + 1e-9
-    return (0.5 * proto + 0.5 * from_emotions).astype(np.float32), embs
+    return (0.5 * proto + 0.5 * from_emotions).astype(np.float32)
 
 
 def prototype_matrix(embedder) -> np.ndarray:
@@ -160,24 +133,6 @@ def _window_unique(messages: list[ChatMessage], duration: int, window: int = 10)
                     del counts[user]
             lo_start += 1
         out[t] = len(counts)
-    return out
-
-
-def convergence(times: np.ndarray, embs: np.ndarray, duration: int, window: int = 10
-                ) -> np.ndarray:
-    """Mean pairwise similarity of messages around each second: chat 'saying the same thing'."""
-    out = np.full(duration, np.nan, dtype=np.float32)
-    if len(times) == 0:
-        return out
-    order = np.argsort(times)
-    times, embs = times[order], embs[order]
-    for t in range(0, duration, 2):
-        lo, hi = np.searchsorted(times, [t - window / 2, t + window / 2])
-        if hi - lo >= 3:
-            chunk = embs[lo:hi][-40:]
-            sims = chunk @ chunk.T
-            n = len(chunk)
-            out[t : t + 2] = (sims.sum() - n) / (n * (n - 1))
     return out
 
 
@@ -230,38 +185,16 @@ def chat_signals(
     times = np.array([m.t for m in chats], dtype=np.float64)
     rate = smooth(counts_per_second(times, duration), 5)
     out = {"chat_rate": rate, "chat_unique": _window_unique(chats, duration)}
-    if not chats or duration <= 0:
-        zeros = np.zeros(max(duration, 0), dtype=np.float32)
-        out |= {"chat_length": zeros, "chat_caps": zeros, "chat_emote": zeros,
-                "chat_convergence": zeros, "chat_vibe_shift": zeros}
-        out |= {f"vibe_{v}": zeros for v in VIBES}
-        return out
     in_range = (times >= 0) & (times < duration)
-    if not np.all(in_range):
-        chats = [m for m, keep in zip(chats, in_range, strict=True) if keep]
-        times = times[in_range]
+    chats = [m for m, keep in zip(chats, in_range, strict=True) if keep]
     if not chats:
-        zeros = np.zeros(duration, dtype=np.float32)
-        out |= {"chat_length": zeros, "chat_caps": zeros, "chat_emote": zeros,
-                "chat_convergence": zeros, "chat_vibe_shift": zeros}
-        out |= {f"vibe_{v}": zeros for v in VIBES}
+        zeros = np.zeros(max(duration, 0), dtype=np.float32)
+        out |= {"chat_vibe_shift": zeros, **{f"vibe_{v}": zeros for v in VIBES}}
         return out
-    feats = message_features(chats)
-    seconds = times.astype(np.intp)
-
-    def mean_per_second(values: np.ndarray, window: int = 10) -> np.ndarray:
-        total = np.bincount(seconds, weights=values, minlength=duration)[:duration]
-        count = np.bincount(seconds, minlength=duration)[:duration]
-        total, count = smooth(total, window) * window, smooth(count, window) * window
-        return np.where(count > 0, total / np.maximum(count, 1e-9), np.nan).astype(np.float32)
-
-    out["chat_length"] = mean_per_second(feats["length"])
-    out["chat_caps"] = mean_per_second(feats["caps"])
-    out["chat_emote"] = mean_per_second(feats["emote"])
+    seconds = times[in_range].astype(np.intp)
     if progress:
         progress(0.1, f"embedding {len(chats)} messages")
-    vibes, embs = vibe_scores(chats, embedder, emotions)
-    out["chat_convergence"] = convergence(times, embs, duration)
+    vibes = vibe_scores(chats, embedder, emotions)
     per_vibe = np.zeros((duration, len(VIBES)), dtype=np.float32)
     for k in range(len(VIBES)):
         per_vibe[:, k] = np.bincount(seconds, weights=vibes[:, k], minlength=duration)[:duration]

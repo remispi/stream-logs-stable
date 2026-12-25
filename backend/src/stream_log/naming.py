@@ -72,17 +72,3 @@ def free_path(folder: Path, stem: str, suffix: str = ".mp4",
         path = folder / f"{stem}-{n}{suffix}"
         n += 1
     return path
-
-
-_DATE = re.compile(r"(20\d{2})(\d{2})(\d{2})")
-
-
-def date_in_name(name: str) -> str | None:
-    """'TwitchStream20261114-Title.mp4' -> '2026-11-14' (to match a file with its Twitch VOD)."""
-    match = _DATE.search(name)
-    if not match:
-        return None
-    year, month, day = match.groups()
-    if not (1 <= int(month) <= 12 and 1 <= int(day) <= 31):
-        return None
-    return f"{year}-{month}-{day}"
