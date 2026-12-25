@@ -92,10 +92,8 @@ def extract(llm: LlmClient, chapters: list[dict], lines: list[dict], tags: dict[
     errors: list[str] = []
     titled = copy.deepcopy(chapters)
     llm_titles(llm, titled, lines, tags, note, errors)
-    summary = stream_summary(llm, titled, errors)
     events, dropped = llm_events(llm, chapters, lines, tags, chat, note, errors)
     return {
-        "summary": summary,
         "chapters": {c["id"]: {"title": c["title"], "summary": c.get("summary"),
                                "activity": c.get("activity")}
                      for c in titled if c.get("summary") is not None},
@@ -364,6 +362,8 @@ def run_panel(
         log(f"panel: {len(clusters)} distinct events, {agreed} found by 2+ models, "
             f"{len(claims)} claims to cross-check")
 
+    single = len(members) == 1  # nothing to cross-check: it writes the summary right away
+
     # Pass 1 (extraction) for every model; the last one also starts pass 2 while loaded.
     for index, member in enumerate(members):
         last = index == len(members) - 1
@@ -371,7 +371,7 @@ def run_panel(
         if cached is not None:
             runs[member.id] = cached
             log(f"{member.id}: extraction cached")
-        if cached is not None and not (last and len(members) > 1):
+        if cached is not None and (cached.get("summary") if single else not last):
             done += 1
             continue
         with member.session() as llm:
@@ -381,14 +381,19 @@ def run_panel(
                 store_run(member, runs[member.id])
                 log(f"{member.id}: {len(runs[member.id]['events'])} events "
                     f"({runs[member.id]['grounding_dropped']} failed the quote check)")
+            if single:
+                run = runs[member.id]
+                titled = [{**c, **run["chapters"].get(c["id"], {})} for c in chapters]
+                run["summary"] = stream_summary(llm, titled, errors)
+                store_run(member, run)
             done += 1
-            if last and len(members) > 1:
+            if last and not single:
                 prepare_checks()
                 progress(done / steps, f"{member.id}: cross-checking")
                 check(llm, member.id, claims, chapters, lines, tags, errors)
                 done += 1
 
-    if len(members) == 1:
+    if single:
         prepare_checks()
         summary = runs[order[0]].get("summary")
 

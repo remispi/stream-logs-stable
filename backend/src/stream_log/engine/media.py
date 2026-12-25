@@ -1,25 +1,17 @@
-"""Editing/preview assets made from the source video: probe info, proxy, sprite, waveform peaks."""
+"""What the analysis needs from the source video: probe info and a small proxy copy."""
 
 from __future__ import annotations
 
 import json
-import math
 import shutil
 import subprocess
-import wave
 from dataclasses import asdict, dataclass
 from pathlib import Path
-
-import numpy as np
 
 from stream_log.engine.audio import ffmpeg_exe
 
 PROXY_HEIGHT = 540
 PROXY_MAX_FPS = 30
-SPRITE_TILE = (160, 90)
-SPRITE_COLUMNS = 10
-SPRITE_MAX_TILES = 2000
-PEAKS_PER_SECOND = 20
 
 
 @dataclass(frozen=True)
@@ -89,7 +81,8 @@ def _run_ffmpeg(args: list[str]) -> subprocess.CompletedProcess:
 
 
 def make_proxy(source: Path, dest: Path, info: MediaInfo, *, audio_track: int = 0) -> str:
-    """540p H.264 proxy with a keyframe every second, for scrubbing and preview.
+    """540p H.264 proxy with a keyframe every second, read by the visual stage and the game
+    detector.
 
     Uses NVENC when it works and falls back to libx264. Returns the encoder used.
     """
@@ -114,48 +107,3 @@ def make_proxy(source: Path, dest: Path, info: MediaInfo, *, audio_track: int = 
         errors.append(f"{name}: {result.stderr.strip()[-300:]}")
     tmp.unlink(missing_ok=True)
     raise RuntimeError("proxy encode failed: " + " | ".join(errors))
-
-
-def make_sprite(proxy: Path, dest: Path, duration: float) -> dict:
-    """Thumbnail sheet for the timeline. Reads keyframes only, so it is quick on the proxy."""
-    interval = max(10.0, math.ceil(duration / SPRITE_MAX_TILES))
-    count = max(1, math.ceil(duration / interval))
-    rows = math.ceil(count / SPRITE_COLUMNS)
-    width, height = SPRITE_TILE
-    tmp = dest.with_suffix(".part.jpg")
-    try:
-        result = _run_ffmpeg(
-            ["-skip_frame", "nokey", "-i", str(proxy),
-             "-vf", f"fps=1/{interval:g},scale={width}:{height},tile={SPRITE_COLUMNS}x{rows}",
-             "-frames:v", "1", "-q:v", "5", str(tmp)]
-        )
-        if result.returncode != 0:
-            raise RuntimeError(f"sprite failed: {result.stderr.strip()[-300:]}")
-        tmp.replace(dest)
-    finally:
-        tmp.unlink(missing_ok=True)
-    return {"interval": interval, "count": count, "columns": SPRITE_COLUMNS,
-            "tile_width": width, "tile_height": height}
-
-
-def waveform_peaks(wav_path: Path, per_second: int = PEAKS_PER_SECOND) -> dict:
-    """Max-abs amplitude per bucket, scaled 0-100, read in one-minute blocks."""
-    peaks: list[int] = []
-    with wave.open(str(wav_path), "rb") as wav:
-        rate = wav.getframerate()
-        bucket = rate // per_second
-        if bucket <= 0:
-            raise ValueError(f"{wav_path}: sample rate {rate} too low for {per_second} peaks/s")
-        block = bucket * per_second * 60
-        while True:
-            raw = wav.readframes(block)
-            if not raw:
-                break
-            samples = np.abs(np.frombuffer(raw, dtype=np.int16).astype(np.int32))
-            usable = len(samples) // bucket * bucket
-            if usable:
-                values = samples[:usable].reshape(-1, bucket).max(axis=1)
-                peaks.extend(np.round(values * 100 / 32768).astype(int).tolist())
-            if usable < len(samples):
-                peaks.append(round(int(samples[usable:].max()) * 100 / 32768))
-    return {"per_second": per_second, "peaks": peaks}

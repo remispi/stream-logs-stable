@@ -25,7 +25,7 @@ from stream_log.engine.hardware import choose_tier, detect
 from stream_log.engine.ingest import chat as chatlib
 from stream_log.engine.ingest import sources
 from stream_log.engine.llm import URL_ENV, find_llm
-from stream_log.engine.media import make_proxy, make_sprite, probe, waveform_peaks
+from stream_log.engine.media import make_proxy, probe
 from stream_log.engine.models import load_manifest, require
 from stream_log.engine.models.manifest import ROLES
 from stream_log.engine.panel import PanelMember, external_member, managed_member
@@ -163,8 +163,7 @@ def resolve_asr_model(paths: Paths, requested: str | None) -> str:
 
 def _media_outputs(ctx: StageContext) -> list[str]:
     has_video = ctx.project.meta["media"].get("width") is not None
-    visual = ["proxy.mp4", "sprite.jpg"] if ctx.settings.proxy and has_video else []
-    return ["audio.wav", "peaks.json", *visual]
+    return ["audio.wav", *(["proxy.mp4"] if ctx.settings.proxy and has_video else [])]
 
 
 def _media_config(ctx: StageContext) -> dict:
@@ -178,7 +177,6 @@ def _media_run(ctx: StageContext) -> None:
     source = project.source_path
     ctx.progress(0.0, "extracting audio")
     extract_wav(source, project.path("audio.wav"), audio_track=meta.get("audio_track", 0))
-    write_json(project.path("peaks.json"), waveform_peaks(project.path("audio.wav")), indent=None)
     if "proxy.mp4" in _media_outputs(ctx):
         ctx.progress(0.2, "encoding 540p proxy")
         from stream_log.engine.media import MediaInfo
@@ -186,9 +184,6 @@ def _media_run(ctx: StageContext) -> None:
         info = MediaInfo(**meta["media"])
         encoder = make_proxy(source, project.path("proxy.mp4"), info,
                              audio_track=meta.get("audio_track", 0))
-        ctx.progress(0.9, "thumbnail sprite")
-        sprite = make_sprite(project.path("proxy.mp4"), project.path("sprite.jpg"), info.duration)
-        write_json(project.path("sprite.json"), sprite)
         ctx.log(f"proxy encoded with {encoder}")
 
 
@@ -342,14 +337,6 @@ def _speakers_config(ctx: StageContext) -> dict:
     }
 
 
-def line_embeddings(project: Project) -> dict[int, np.ndarray]:
-    path = project.path("speaker_embeddings.npz")
-    if not path.exists():
-        return {}
-    with np.load(path) as data:
-        return dict(zip(data["ids"].tolist(), data["vectors"], strict=True))
-
-
 def _speakers_run(ctx: StageContext) -> None:
     from stream_log.engine.speakers.embed import SpeakerEmbedder
     from stream_log.engine.speakers.profiles import load_voice
@@ -413,7 +400,6 @@ STAGES = [
     Stage("llm", 1, _outputs("llm.json"), A.llm_config, A.llm_run),
     Stage("events", 2, _outputs("events.json"), A.events_config, A.events_run),
 ]
-STAGE_NAMES = [stage.name for stage in STAGES]
 
 
 def resolve_panel(paths: Paths, project: Project, settings: Settings, log: Log) -> Panel:

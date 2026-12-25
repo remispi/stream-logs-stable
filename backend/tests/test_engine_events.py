@@ -1,21 +1,15 @@
 import json
 import socket
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import ClassVar
 
 import numpy as np
 import pytest
+from fake_llm import LINES, Handler, serve
 
 from stream_log.engine import events as ev
 from stream_log.engine.ingest.chat import ChatMessage
 from stream_log.engine.llm import LlmClient, LlmError, find_llm, parse_json
-
-LINES = [
-    {"id": 0, "start": 10.0, "end": 14.0, "text": "welcome back everyone, today we play elden ring"},
-    {"id": 1, "start": 70.0, "end": 75.0, "text": "I'll be streaming tomorrow at 6 with my friend"},
-    {"id": 2, "start": 130.0, "end": 136.0, "text": "my cat knocked over the plant this morning"},
-]
 
 
 def test_find_quote_grounding():
@@ -96,35 +90,21 @@ def test_merge_combines_sources():
     assert merged[0]["title"] == "Streaming tomorrow at 6" and merged[0]["follow_up"]
 
 
-class _FakeLlm(BaseHTTPRequestHandler):
+class _FakeLlm(Handler):
     reply: ClassVar[dict] = {}
-
-    def log_message(self, *args):
-        pass
-
-    def _send(self, payload):
-        body = json.dumps(payload).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
 
     def do_GET(self):
         self._send({"data": [{"id": "fake-model"}]})
 
     def do_POST(self):
         self.rfile.read(int(self.headers["Content-Length"]))
-        self._send({"choices": [{"message": {"content": json.dumps(self.reply)}}]})
+        self._answer(json.dumps(self.reply))
 
 
 @pytest.fixture
 def fake_llm():
-    server = HTTPServer(("127.0.0.1", 0), _FakeLlm)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    yield f"http://127.0.0.1:{server.server_port}/v1"
-    server.shutdown()
+    with serve(_FakeLlm) as url:
+        yield url
 
 
 def _llm_event(time, quote, title):

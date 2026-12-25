@@ -100,11 +100,6 @@ class StreamList:
 # ---------------------------------------------------------------------- helpers
 
 
-def clock(seconds: float) -> str:
-    s = max(0, int(seconds))
-    return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}"
-
-
 def minutes(seconds: float) -> str:
     m = round(seconds / 60)
     return f"{m // 60} h {m % 60:02d} min" if m >= 60 else f"{m} min"
@@ -196,8 +191,6 @@ def chat_messages(project, chat_file: Path | None) -> list:
 def chat_rate(messages: list, duration: float) -> np.ndarray:
     """Viewer messages per second (bots, subs and other notices left out)."""
     n = int(duration) + 1
-    if n <= 0:
-        return np.zeros(0, dtype=np.float64)
     times = [int(m.t) for m in messages if m.kind == "message" and 0 <= m.t < n]
     if not times:
         return np.zeros(n, dtype=np.float64)
@@ -277,19 +270,16 @@ def cluster(evidence: list[Evidence], lines: list[dict]) -> list[Line]:
 # ---------------------------------------------------------------------- blocks
 
 
-def _chapter_titles(project_root: Path, llm_data: dict | None = None) -> list[dict]:
+def _chapter_titles(project_root: Path, llm_data: dict) -> list[dict]:
     """The analysis's chapters with the LLM's titles when it wrote them."""
     path = project_root / "chapters.json"
     if not path.exists():
         return []
     chapters = json.loads(path.read_text(encoding="utf-8"))["chapters"]
-    if llm_data is None:
-        llm_path = project_root / "llm.json"
-        llm_data = json.loads(llm_path.read_text(encoding="utf-8")) if llm_path.exists() else {}
     titles = llm_data.get("chapters") or {}
     out = []
     for chapter in chapters:
-        llm = titles.get(chapter["id"]) if isinstance(titles, dict) else None
+        llm = titles.get(chapter["id"])
         out.append({"start": chapter["start"], "end": chapter["end"], "mode": chapter.get("mode"),
                     "title": tidy((llm or {}).get("title") or chapter.get("title") or "")})
     return out
@@ -376,7 +366,7 @@ def make_blocks(duration: float, games: list[dict], chapters: list[dict],
         cursor = game["end"]
     if duration - cursor >= 120:
         blocks.append(stretch(cursor, duration, "After the last game"))
-    elif blocks:
+    else:
         blocks[-1].end = duration
     return blocks
 

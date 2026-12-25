@@ -6,7 +6,7 @@ leaves out because of its size, into the data home.
   `<data home>/runtimes/cuda`, which `gpu.register_cuda_dlls` adds to `sys.path`.
 - **llama.cpp** (the official ggml-org release this app was tested with): CUDA 13 build when the
   driver supports it, else CUDA 12.4, else the CPU build, into `runtimes/llama.cpp/b<build>`.
-- **Models** of the machine's tier (`sync.tier_models`), from Hugging Face.
+- **Models** the chosen mode needs (`setup.needed_models`), from Hugging Face.
 
 Every part is skipped once present and resumes from what's there, so `stream-log setup` can be run
 again after an interrupted download.
@@ -100,7 +100,7 @@ class SetupPlan:
 
 
 def gpu_wheels() -> list[Download]:
-    """The `nvidia-*` wheels of the backend's GPU extra, for Windows x64."""
+    """The `nvidia-*` wheels the backend depends on, for Windows x64."""
     if GPU_WHEELS_FILE.exists():
         return [Download(**w) for w in json.loads(GPU_WHEELS_FILE.read_text(encoding="utf-8"))]
     if UV_LOCK.exists():
@@ -152,27 +152,8 @@ def llama_ready(paths: Paths) -> bool:
                 or os.environ.get(EXE_ENV) or shutil.which("llama-server"))
 
 
-def tier_models(tier: str) -> list[str]:
-    """Every model the analysis uses on `tier`: speech, sound, text, vision and each mode's
-    "events" LLMs."""
-    from stream_log.engine.analysis import (
-        SOUND_EVENT_MODEL,
-        TEXT_EMBED_MODEL,
-        TEXT_EMOTION_MODEL,
-        VISION_MODEL,
-    )
-    from stream_log.engine.models import load_manifest
-    from stream_log.engine.pipeline import ALIGN_MODEL, SPEAKER_MODEL
-
-    preset = load_manifest().tiers[tier]
-    ids = [preset.asr, preset.verbatim_asr, ALIGN_MODEL, SPEAKER_MODEL, SOUND_EVENT_MODEL,
-           TEXT_EMBED_MODEL, TEXT_EMOTION_MODEL, VISION_MODEL]
-    for mode in preset.modes:
-        ids.extend(preset.mode_roles(mode).get("events", []))
-    return list(dict.fromkeys(i for i in ids if i))
-
-
-def plan(paths: Paths, info: HardwareInfo, tier: Tier) -> SetupPlan:
+def plan(paths: Paths, info: HardwareInfo, tier: Tier, wanted: list[str]) -> SetupPlan:
+    """What is missing, `wanted` being the ids of the models the analysis will use."""
     from stream_log.engine.models import load_manifest
 
     result = SetupPlan(tier)
@@ -183,7 +164,7 @@ def plan(paths: Paths, info: HardwareInfo, tier: Tier) -> SetupPlan:
         result.llama = [Download(name, _LLAMA_URL + name, sha, size)
                         for name, sha, size in LLAMA_ASSETS[result.llama_variant]]
     manifest = load_manifest()
-    for model_id in tier_models(tier):
+    for model_id in wanted:
         entry = manifest.get(model_id)
         if entry.source.startswith("hf:") and not entry.is_downloaded(paths.models):
             result.models.append(model_id)

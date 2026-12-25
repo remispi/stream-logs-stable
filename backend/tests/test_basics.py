@@ -31,7 +31,6 @@ def test_free_path_adds_a_number(tmp_path):
     (tmp_path / "A.mp4").write_bytes(b"")
     (tmp_path / "A-2.mp4").write_bytes(b"")
     assert naming.free_path(tmp_path, "A").name == "A-3.mp4"
-    assert naming.date_in_name("TwitchStream20261114-X.mp4") == "2026-11-14"
 
 
 def test_vod_id_from_links():
@@ -63,7 +62,6 @@ def _path(spec: str, per: int = 6) -> np.ndarray:
 def test_games_split_on_lobby_and_merge_short_breaks():
     found = games.games_from_path(_path("L1 G30 H2 O1 L1 G20 O2 G15 H1"))
     assert [(g["start"] // 60, g["end"] // 60) for g in found] == [(1, 31), (35, 72)]
-    assert found[0]["loading"] == 0
 
 
 def test_games_drop_short_runs_and_long_breaks_split():
@@ -128,13 +126,12 @@ def test_chapter_blocks_tile_without_overlap():
 
 
 def _windows(lags):
-    return [{"t": i * sync.STEP, "lag": lag, "r": 0.5 if lag is not None else 0.1,
-             "margin": 0.4 if lag is not None else 0.0} for i, lag in enumerate(lags)]
+    return [{"t": i * sync.STEP, "lag": lag, "r": 0.5, "margin": 0.4}
+            for i, lag in enumerate(lags)]
 
 
 def test_sync_pieces_follow_a_drop_in_b():
-    found = _windows([100.0] * 10 + [70.0] * 10)
-    pieces = sync.pieces([w | {"lag": w["lag"] or 0} for w in found])
+    pieces = sync.pieces(_windows([100.0] * 10 + [70.0] * 10))
     assert len(pieces) == 2
     first, second = pieces
     assert second["a_start"] - first["a_end"] == 30.0  # B misses 30 s: A has nothing there

@@ -1,7 +1,7 @@
 """Audio decoding through the FFmpeg executable.
 
 We decode with FFmpeg rather than faster-whisper's PyAV decoder: FFmpeg is already required for
-rendering, and PyAV releases have broken faster-whisper's decoder before.
+the proxy, and PyAV releases have broken faster-whisper's decoder before.
 """
 
 from __future__ import annotations
@@ -14,20 +14,6 @@ from pathlib import Path
 import numpy as np
 
 SAMPLE_RATE = 16_000
-
-
-def load_audio(path: Path, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
-    """Decode a media file to mono float32 PCM in [-1, 1] at `sample_rate`.
-
-    Loads the whole file into memory: fine for short files. Long VODs go through `extract_wav` + `read_wav`.
-    """
-    result = subprocess.run(
-        [ffmpeg_exe(), "-nostdin", "-hide_banner", "-loglevel", "error", "-i", str(path),
-         "-vn", "-ac", "1", "-ar", str(sample_rate), "-f", "s16le", "-"],
-        capture_output=True,
-        check=True,
-    )
-    return np.frombuffer(result.stdout, dtype=np.int16).astype(np.float32) / 32768.0
 
 
 def ffmpeg_exe() -> str:
