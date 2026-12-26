@@ -46,7 +46,6 @@ GUEST_PRESENCE = 60.0  # seconds of seed lines within some GUEST_WINDOW
 GUEST_WINDOW = 1800.0
 GUEST_MARGIN = 0.1  # a line joins the guest when it matches the guest this much better...
 GUEST_REACH = 600.0  # ...and lies within 10 min of a seed line
-TAGS = ("streamer", "guest", "media", "tts")
 
 
 def _unit(x: np.ndarray) -> np.ndarray:

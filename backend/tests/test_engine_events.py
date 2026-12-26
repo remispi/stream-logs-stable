@@ -1,20 +1,15 @@
 import json
+import socket
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import ClassVar
 
 import numpy as np
 import pytest
+from fake_llm import LINES, Handler, serve
 
 from stream_log.engine import events as ev
 from stream_log.engine.ingest.chat import ChatMessage
 from stream_log.engine.llm import LlmClient, LlmError, find_llm, parse_json
-
-LINES = [
-    {"id": 0, "start": 10.0, "end": 14.0, "text": "welcome back everyone, today we play elden ring"},
-    {"id": 1, "start": 70.0, "end": 75.0, "text": "I'll be streaming tomorrow at 6 with my friend"},
-    {"id": 2, "start": 130.0, "end": 136.0, "text": "my cat knocked over the plant this morning"},
-]
 
 
 def test_find_quote_grounding():
@@ -95,35 +90,21 @@ def test_merge_combines_sources():
     assert merged[0]["title"] == "Streaming tomorrow at 6" and merged[0]["follow_up"]
 
 
-class _FakeLlm(BaseHTTPRequestHandler):
+class _FakeLlm(Handler):
     reply: ClassVar[dict] = {}
-
-    def log_message(self, *args):
-        pass
-
-    def _send(self, payload):
-        body = json.dumps(payload).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
 
     def do_GET(self):
         self._send({"data": [{"id": "fake-model"}]})
 
     def do_POST(self):
         self.rfile.read(int(self.headers["Content-Length"]))
-        self._send({"choices": [{"message": {"content": json.dumps(self.reply)}}]})
+        self._answer(json.dumps(self.reply))
 
 
 @pytest.fixture
 def fake_llm():
-    server = HTTPServer(("127.0.0.1", 0), _FakeLlm)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    yield f"http://127.0.0.1:{server.server_port}/v1"
-    server.shutdown()
+    with serve(_FakeLlm) as url:
+        yield url
 
 
 def _llm_event(time, quote, title):
@@ -148,6 +129,25 @@ def test_llm_events_are_grounded(fake_llm):
 
 def test_find_llm_returns_none_without_server():
     assert find_llm("http://127.0.0.1:9/v1") is None
+
+
+@pytest.mark.parametrize("answer", [[], {"data": [{}]}, {"data": [1]}, "hello"])
+def test_find_llm_skips_a_port_another_program_uses(fake_llm, monkeypatch, answer):
+    monkeypatch.setattr(_FakeLlm, "do_GET", lambda self: self._send(answer))
+    assert find_llm(fake_llm) is None
+
+
+def test_find_llm_skips_a_port_that_does_not_speak_http():
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        def answer():
+            listener.accept()[0].close()  # find_llm's check that the port is open
+            connection, _ = listener.accept()
+            with connection:
+                connection.recv(4096)
+                connection.sendall(b"SSH-2.0-other\r\n")
+
+        threading.Thread(target=answer, daemon=True).start()
+        assert find_llm(f"http://127.0.0.1:{listener.getsockname()[1]}/v1") is None
 
 
 def test_gpt_oss_gets_reasoning_hint_and_truncation_is_an_error(fake_llm):

@@ -62,7 +62,7 @@ uv sync --python <python 3.12>
 .venv\Scripts\python -m stream_log vods <account>
 .venv\Scripts\python -m stream_log run --file <video> [--vod <twitch link>]
 
-cd ..pp
+cd ..\app
 npm install
 npm start                  # the window, on backend\.venv
 npm run installer          # release\Stream Log Setup <version>.exe

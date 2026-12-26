@@ -1,13 +1,12 @@
-"""Audio signals at 1 Hz: loudness, pitch movement, speech rate, clipping and sound events.
+"""Audio signals at 1 Hz: loudness, pitch movement, speech, clipping and sound events.
 
-Voice arousal here is prosodic (loudness + pitch variation). emotion2vec+ is not
-wired in yet; the sound-event model covers laughter / screams / cheering.
+Voice arousal is loudness plus pitch movement (`fusion.arousal`); the sound-event model covers
+laughter, screams, cheering and music.
 """
 
 from __future__ import annotations
 
 import json
-import wave
 from collections.abc import Callable
 from pathlib import Path
 
@@ -33,18 +32,14 @@ EVENT_GROUPS = {
     "cheer": ["Cheering", "Applause", "Crowd"],
     "music": ["Music", "Video game music", "Musical instrument", "Singing"],
     "speech": ["Speech", "Conversation", "Narration, monologue"],
-    "crying": ["Crying, sobbing"],
-    "gasp": ["Gasp"],
-    "gunfire": ["Gunshot, gunfire", "Explosion", "Machine gun"],
-    "tts_voice": ["Speech synthesizer"],
 }
 
 
-def _pitch_frames(audio: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """f0 (Hz, NaN when unvoiced) and RMS for 40 ms frames, via normalised autocorrelation."""
+def _pitch_frames(audio: np.ndarray) -> np.ndarray:
+    """f0 (Hz, NaN when unvoiced) for 40 ms frames, via normalised autocorrelation."""
     count = 1 + (len(audio) - FRAME) // HOP
     if count <= 0:
-        return np.zeros(0), np.zeros(0)
+        return np.zeros(0)
     index = np.arange(FRAME)[None, :] + HOP * np.arange(count)[:, None]
     frames = audio[index].astype(np.float64)
     frames -= frames.mean(axis=1, keepdims=True)
@@ -55,20 +50,18 @@ def _pitch_frames(audio: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     lo, hi = int(SAMPLE_RATE / MAX_F0), int(SAMPLE_RATE / MIN_F0)
     lag = lo + np.argmax(acf[:, lo:hi], axis=1)
     strength = acf[np.arange(count), lag]
-    f0 = np.where((strength > VOICED_CORRELATION) & (rms > 0.01), SAMPLE_RATE / lag, np.nan)
-    return f0, rms
+    return np.where((strength > VOICED_CORRELATION) & (rms > 0.01), SAMPLE_RATE / lag, np.nan)
 
 
 def prosody(wav_path: Path, duration: int) -> dict[str, np.ndarray]:
-    """Per-second loudness (dBFS), pitch (semitones vs 100 Hz) mean/std, clipped-sample ratio."""
+    """Per-second loudness (dBFS), pitch movement (std in semitones), clipped-sample ratio."""
     loudness = np.full(duration, -90.0, dtype=np.float32)
-    pitch = np.full(duration, np.nan, dtype=np.float32)
     pitch_std = np.full(duration, np.nan, dtype=np.float32)
     clipping = np.zeros(duration, dtype=np.float32)
     block = 60
     for start in range(0, duration, block):
         audio = read_wav(wav_path, start, min(start + block, duration) + FRAME / SAMPLE_RATE)
-        f0, _ = _pitch_frames(audio)
+        f0 = _pitch_frames(audio)
         frames_per_second = SAMPLE_RATE // HOP
         for offset in range(min(block, duration - start)):
             second = audio[offset * SAMPLE_RATE : (offset + 1) * SAMPLE_RATE]
@@ -80,37 +73,23 @@ def prosody(wav_path: Path, duration: int) -> dict[str, np.ndarray]:
             voiced = f0[offset * frames_per_second : (offset + 1) * frames_per_second]
             voiced = voiced[~np.isnan(voiced)]
             if len(voiced) >= 5:
-                semitones = 12 * np.log2(voiced / 100.0)
-                pitch[t] = np.median(semitones)
-                pitch_std[t] = np.std(semitones)
-    return {"loudness": loudness, "pitch": pitch, "pitch_std": pitch_std, "clipping": clipping}
+                pitch_std[t] = np.std(12 * np.log2(voiced / 100.0))
+    return {"loudness": loudness, "pitch_std": pitch_std, "clipping": clipping}
 
 
-def speech_signals(lines: list[dict], tags: dict[int, str], duration: int) -> dict[str, np.ndarray]:
-    """Words per second and speech coverage, for the streamer and for everyone."""
-    if duration <= 0:
-        empty = np.zeros(0, dtype=np.float32)
-        return {"speech_rate": empty, "speech": empty.copy(), "streamer_speech": empty.copy()}
-    rate = np.zeros(duration, dtype=np.float32)
-    streamer_cover = np.zeros(duration, dtype=np.float32)
-    any_cover = np.zeros(duration, dtype=np.float32)
+def speech_signals(lines: list[dict], duration: int) -> dict[str, np.ndarray]:
+    """Speech coverage: the share of each second someone talks."""
+    cover = np.zeros(max(duration, 0), dtype=np.float32)
     for line in lines:
-        is_streamer = tags.get(line["id"], "streamer") == "streamer"
         for word in line["words"]:
             if word.get("probable"):
                 continue
-            t = max(0, min(int(word["start"]), duration - 1))
-            if is_streamer:
-                rate[t] += 1
             start, end = word["start"], max(word["end"], word["start"] + 0.05)
             for s in range(max(0, int(start)), min(int(end) + 1, duration)):
                 overlap = min(end, s + 1) - max(start, s)
                 if overlap > 0:
-                    any_cover[s] += overlap
-                    if is_streamer:
-                        streamer_cover[s] += overlap
-    return {"speech_rate": rate, "speech": np.minimum(any_cover, 1.0),
-            "streamer_speech": np.minimum(streamer_cover, 1.0)}
+                    cover[s] += overlap
+    return {"speech": np.minimum(cover, 1.0)}
 
 
 class SoundEvents:
@@ -165,8 +144,3 @@ class SoundEvents:
         if batch:
             flush()
         return out
-
-
-def wav_seconds(wav_path: Path) -> int:
-    with wave.open(str(wav_path), "rb") as wav:
-        return int(np.ceil(wav.getnframes() / wav.getframerate()))

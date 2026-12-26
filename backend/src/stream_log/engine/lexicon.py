@@ -22,7 +22,7 @@ from stream_log.engine.config import Paths
 LEXICON_DIR = "lexicon"
 GAME_FILE = "game.txt"
 NAMES_FILE = "names.txt"
-VOCAB_MODELS = ("whisper-large-v3-turbo", "crisperwhisper", "whisper-tiny-en")
+VOCAB_MODELS = ("whisper-large-v3-turbo", "crisperwhisper")
 
 
 def lexicon_path(paths: Paths, name: str) -> Path:

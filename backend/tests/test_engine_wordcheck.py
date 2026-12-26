@@ -148,3 +148,11 @@ def test_word_forms_are_not_mishearings():
         assert form not in found or found[form].options == [(form, "game")]  # labelled only
     assert W.ordinary("can't", COMMON) and W.ordinary("redeemed", frozenset({"redeem"}))
     assert not W.ordinary("galileo", COMMON)
+
+
+def test_a_word_left_as_it_is_does_not_take_a_later_words_correction():
+    lines = [line(1, "the brand is fun so we play brand")]
+    decisions = [{"line": 1, "i": 1, "heard": "brand", "kind": "normal", "right": ""},
+                 {"line": 1, "i": 7, "heard": "brand", "kind": "game", "right": "Brand"}]
+    assert W.apply(lines, decisions) == 1
+    assert lines[0]["text"] == "the brand is fun so we play Brand"

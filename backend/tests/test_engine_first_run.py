@@ -11,10 +11,12 @@ from stream_log.engine.config import Paths
 from stream_log.engine.hardware import Gpu, HardwareInfo, Tier
 from stream_log.engine.llm_server import find_exe
 
+WANTED = ["whisper-large-v3-turbo", "gemma4-12b"]
+
 
 def _info(driver: str | None = "591.44", vram_mb: int = 16303) -> HardwareInfo:
     gpus = [Gpu("RTX", vram_mb, driver)] if driver else []
-    return HardwareInfo("cpu", 12, 24, 31.6, 500.0, gpus)
+    return HardwareInfo(31.6, 500.0, gpus)
 
 
 def test_gpu_wheels_from_the_lock_file():
@@ -36,22 +38,21 @@ def test_plan_on_an_empty_home(tmp_path, monkeypatch):
     monkeypatch.setattr(first_run.shutil, "which", lambda _: None)
     monkeypatch.setattr(first_run, "cuda_ready", lambda _: False)
     paths = Paths(tmp_path)
-    todo = first_run.plan(paths, _info(), Tier.HIGH)
+    todo = first_run.plan(paths, _info(), Tier.HIGH, WANTED)
     assert len(todo.cuda) == 3 and todo.llama_variant == "cuda-13.5"
     assert todo.models and todo.models_gb > 1 and todo.download_gb > todo.models_gb
-    cpu = first_run.plan(paths, _info(None), Tier.CPU)
+    cpu = first_run.plan(paths, _info(None), Tier.CPU, WANTED)
     assert not cpu.cuda and cpu.llama_variant == "cpu"
 
 
 def test_an_older_llama_cpp_is_updated_to_the_pinned_build(tmp_path, monkeypatch):
-    for env in ("SHORTS_LLAMA_SERVER", "STREAM_LOG_LLAMA_SERVER"):
-        monkeypatch.delenv(env, raising=False)
+    monkeypatch.delenv("STREAM_LOG_LLAMA_SERVER", raising=False)
     monkeypatch.setattr(first_run.shutil, "which", lambda _: None)
     root = tmp_path / "runtimes" / "llama.cpp"
     (root / "b100").mkdir(parents=True)
     (root / "b100" / "llama-server.exe").write_bytes(b"")
     paths = Paths(tmp_path)
-    assert first_run.plan(paths, _info(), Tier.HIGH).llama
+    assert first_run.plan(paths, _info(), Tier.HIGH, WANTED).llama
 
     release = tmp_path / "release.zip"
     with zipfile.ZipFile(release, "w") as zipped:
@@ -61,7 +62,7 @@ def test_an_older_llama_cpp_is_updated_to_the_pinned_build(tmp_path, monkeypatch
     target = first_run.install_llama(paths, [item], lambda *_: None)
     # Dated by its release, so the rule against builds under two weeks old doesn't skip it.
     assert time.localtime((target / "llama-server.exe").stat().st_mtime)[:3] == (2020, 1, 2)
-    assert not first_run.plan(paths, _info(), Tier.HIGH).llama
+    assert not first_run.plan(paths, _info(), Tier.HIGH, WANTED).llama
     assert find_exe(home=tmp_path) == target / "llama-server.exe"
 
 
@@ -71,7 +72,7 @@ def test_plan_skips_what_is_there(tmp_path, monkeypatch):
     exe.write_bytes(b"")
     (tmp_path / first_run.CUDA_DIR).mkdir(parents=True)
     (tmp_path / first_run.CUDA_DIR / first_run.CUDA_MARKER).write_text("[]")
-    todo = first_run.plan(Paths(tmp_path), _info(), Tier.HIGH)
+    todo = first_run.plan(Paths(tmp_path), _info(), Tier.HIGH, WANTED)
     assert not todo.cuda and not todo.llama
 
 

@@ -44,17 +44,22 @@ function defaults() {
   };
 }
 
-function readSettings() {
+/** Only what was saved: the defaults stay out of the file, so they can still change. */
+function savedSettings() {
   try {
-    return { ...defaults(), ...JSON.parse(fs.readFileSync(SETTINGS(), "utf8")) };
+    return { ...JSON.parse(fs.readFileSync(SETTINGS(), "utf8")) };
   } catch {
-    return defaults();
+    return {};
   }
+}
+
+function readSettings() {
+  return { ...defaults(), ...savedSettings() };
 }
 
 function writeSettings(changes) {
   const safe = changes && typeof changes === "object" && !Array.isArray(changes) ? changes : {};
-  const next = { ...readSettings(), ...safe };
+  const next = { ...savedSettings(), ...safe };
   const target = SETTINGS();
   const tmp = `${target}.${process.pid}.${Date.now()}.part`;
   fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -64,7 +69,7 @@ function writeSettings(changes) {
   } finally {
     try { fs.rmSync(tmp, { force: true }); } catch {}
   }
-  return next;
+  return { ...defaults(), ...next };
 }
 
 // ---------------------------------------------------------------------- the command line

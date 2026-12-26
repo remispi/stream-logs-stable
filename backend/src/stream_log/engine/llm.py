@@ -11,7 +11,6 @@ import json
 import os
 import re
 import socket
-import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
@@ -142,7 +141,8 @@ def find_llm(url: str | None = None, model: str | None = None) -> LlmClient | No
             continue
         try:
             models = list_models(base)
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        except (OSError, http.client.HTTPException, ValueError,
+                KeyError, TypeError, AttributeError):  # another program has this port
             continue
         if model:
             return LlmClient(base, model)

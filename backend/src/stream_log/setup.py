@@ -30,29 +30,23 @@ def plan(paths, mode: str | None = None):
 
     info = detect(paths.home)
     tier = choose_tier(info)
-    manifest = load_manifest(paths.home)
-    preset = manifest.tiers[tier]
+    preset = load_manifest(paths.home).tiers[tier]
     if mode not in preset.modes:
         mode = preset.default_mode
-    todo = first_run.plan(paths, info, tier)
-    need = needed_models(preset, mode)
-    todo.models = [m for m in todo.models if m in need]
-    todo.models_gb = round(sum(manifest.get(m).size_gb for m in todo.models), 1)
+    todo = first_run.plan(paths, info, tier, needed_models(preset, mode))
     return todo, {"tier": str(tier), "mode": mode, "modes": list(preset.modes),
                   "default_mode": preset.default_mode, "free_disk_gb": round(info.free_disk_gb),
                   "gpu": getattr(info.best_gpu, "name", None)}
 
 
 def status(paths, mode: str | None = None) -> dict:
-    from stream_log.run import default_profile
+    from stream_log.run import default_profile, profile_names
 
     todo, facts = plan(paths, mode)
-    profiles = sorted(p.name for p in paths.profiles.glob("*") if p.is_dir()) \
-        if paths.profiles.exists() else []
     return {"type": "status", "data_home": str(paths.home), **facts,
             "ready": todo.empty, "missing": todo.to_json(),
             "download_gb": round(todo.download_gb, 1),
-            "profiles": profiles, "default_profile": default_profile(paths)}
+            "profiles": profile_names(paths), "default_profile": default_profile(paths)}
 
 
 def run_setup(paths, mode: str | None, emit: Callable[[dict], None]) -> None:
@@ -62,10 +56,8 @@ def run_setup(paths, mode: str | None, emit: Callable[[dict], None]) -> None:
     if todo.empty:
         emit({"type": "done", "text": "Nothing to download."})
         return
-    totals: dict[str, int] = {}
 
     def progress(label: str, done: int, total: int) -> None:
-        totals[label] = total
         emit({"type": "step", "id": "setup", "fraction": done / total if total else None,
               "text": f"{label}: {done / 1e9:.1f} / {total / 1e9:.1f} GB"})
 

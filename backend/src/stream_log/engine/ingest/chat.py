@@ -24,6 +24,7 @@ BOTS = {
     "streamelements", "streamlabs", "nightbot", "moobot", "fossabot", "wizebot", "sery_bot",
     "botrixoficial", "soundalerts", "kofistreambot", "streamstickers", "pokemoncommunitygame",
 }
+ANONYMOUS_GIFTER = "ananonymousgifter"  # its notices start with "An anonymous user"
 
 _SUB = re.compile(r"\bsubscribed (?:at tier \d|with prime|for \d+ months?)", re.IGNORECASE)
 _GIFT = re.compile(r"\b(?:gifted|is gifting) (?:a |\d+ )?(?:tier \d )?subs?\b", re.IGNORECASE)
@@ -59,7 +60,9 @@ def classify_message(user: str, text: str, bits: int = 0) -> ChatKind:
     lowered = user.lower()
     if bits > 0 or _CHEER.search(text):
         return "bits"
-    if _GIFT.search(text):
+    # Twitch's own notice starts with the giver's name; "who gifted 10 subs?" is just a message.
+    if _GIFT.search(text) and (lowered in BOTS or lowered == ANONYMOUS_GIFTER
+                               or text.lower().startswith(lowered)):
         return "gift"
     if _SUB.search(text):
         return "sub"

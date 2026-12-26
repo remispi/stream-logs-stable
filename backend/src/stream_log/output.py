@@ -8,11 +8,11 @@ time opens the local video LEAD_IN seconds before the moment (browsers play MP4 
 from __future__ import annotations
 
 import html
-from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import quote
 
-from stream_log.listing import Block, Line, StreamList, clock, minutes
+from stream_log.engine.project import clock
+from stream_log.listing import Block, Line, StreamList, minutes
 
 LEAD_IN = 15
 TEXT_WIDTH = 58
@@ -48,9 +48,6 @@ def _intro(sl: StreamList) -> list[str]:
         plural = "s" if sl.watched != 1 else ""
         facts.append(f"{sl.watched} watched" if sl.games else f"{sl.watched} game{plural} watched")
     return facts
-
-
-OtherTime = Callable[[float], float | None]
 
 
 def _other_note(others: list[dict], t: float) -> list[tuple[str, float, str | None]]:
@@ -89,11 +86,9 @@ def to_text(sl: StreamList) -> str:
 CSS = """
 :root { --bg: #fbfaf7; --fg: #1d1b18; --muted: #6b665d; --line: #e6e1d8; --accent: #b86e00;
   --chip: #f1ece2; --head: #f4efe6; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #161513;
+@media (prefers-color-scheme: dark) { :root { --bg: #161513;
   --fg: #ece8e1; --muted: #a39d92; --line: #2c2a26; --accent: #f0a63a; --chip: #24221f;
   --head: #1e1c19; } }
-:root[data-theme="dark"] { --bg: #161513; --fg: #ece8e1; --muted: #a39d92; --line: #2c2a26;
-  --accent: #f0a63a; --chip: #24221f; --head: #1e1c19; }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg);
   font: 15px/1.45 "Segoe UI", system-ui, sans-serif; }

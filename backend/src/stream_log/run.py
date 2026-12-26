@@ -56,12 +56,15 @@ def default_raw_folder() -> Path:
     return Path.home() / "Videos" / "Raw Streams"
 
 
+def profile_names(paths) -> list[str]:
+    return sorted(p.name for p in paths.profiles.glob("*") if p.is_dir())
+
+
 def default_profile(paths) -> str | None:
     """The voice profile most projects used, or the only one there is."""
     from stream_log.engine.project import list_projects
 
-    profiles = sorted(p.name for p in paths.profiles.glob("*") if p.is_dir()) \
-        if paths.profiles.exists() else []
+    profiles = profile_names(paths)
     if not profiles:
         return None
     used = collections.Counter(
@@ -190,11 +193,9 @@ def relist(project_ref: str, video: Path | None, per_hour: int, emit: Emit, *,
            find_games: bool = True) -> dict:
     """Write the list again from a processed project (after changing the list's settings)."""
     from stream_log.engine.config import get_paths
-    from stream_log.engine.project import open_project
 
     paths = get_paths()
-    project = sync._project_for(paths, project_ref) if Path(project_ref).suffix \
-        else open_project(paths, project_ref)
+    project = sync._project_for(paths, project_ref)
     if video is None:
         known = sync._list_videos(project)
         video = Path(known[-1]) if known else project.source_path

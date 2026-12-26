@@ -74,7 +74,6 @@ def keywords(text: str, background: Counter, top: int = 4) -> list[str]:
 
 def build_chapters(
     lines: list[dict], duration: int, embedder, segments: list[dict], twitch_chapters: list[dict],
-    fused: np.ndarray,
 ) -> list[dict]:
     texts = blocks(lines, duration)
     embs = embedder.embed([t or "(silence)" for t in texts])
@@ -95,9 +94,6 @@ def build_chapters(
         mode = mode_time.most_common(1)[0][0] if mode_time else "chatting"
         game = next((c["title"] for c in reversed(twitch_chapters)
                      if c.get("start") is not None and c["start"] <= start + 1), None)
-        lo, hi = max(0, int(start)), min(len(fused), max(int(start) + 1, int(end)))
-        curve = [round(float(fused[m : m + 60].mean()), 2) for m in range(lo, hi, 60)]
-        top = np.argsort(-fused[lo:hi])[:1] if hi > lo else np.zeros(0, dtype=int)
         words = keywords(text, background)
         chapters.append({
             "id": f"ch_{index + 1:02d}",
@@ -107,9 +103,6 @@ def build_chapters(
             "game": game,
             "title": f"{mode.title()}: {', '.join(words)}" if words else mode.title(),
             "summary": None,
-            "keywords": words,
-            "energy_curve": curve,
-            "peak": float(lo + top[0]) if len(top) else start,
         })
     return chapters
 
@@ -194,51 +187,3 @@ def plain_paragraph(text: str) -> str:
             if ln.strip() and not ln.lstrip().startswith("#")
             and not re.fullmatch(r"\s*\*\*[^*]+\*\*\s*", ln)]
     return re.sub(r"\*\*([^*]+)\*\*", r"\1", " ".join(kept)).strip()
-
-
-def youtube_chapters(chapters: list[dict]) -> str:
-    """YouTube needs the first chapter at 0:00 and chapters >= 10 s long."""
-    out = []
-    for chapter in chapters:
-        if out and chapter["end"] - chapter["start"] < 10:
-            continue
-        stamp = "0:00" if not out else clock(chapter["start"]).removeprefix("0:")
-        out.append(f"{stamp} {chapter['title']}")
-    return "\n".join(out)
-
-
-# ---------------------------------------------------------------------- lore
-
-
-GENERIC_CHAT = {"nice", "gg", "hi", "hello", "hey", "lmao", "lmfao", "xd", "omg", "wow", "w", "l",
-                "f", "rip", "true", "real", "same", "ez", "pog", "poggers", "lol", "lul", "yes",
-                "no", "what", "why", "bruh", "sheesh", "based", "?", "!", "hahaha", "haha"}
-
-
-def lore(lines: list[dict], chat_texts: list[str], min_count: int = 4) -> list[dict]:
-    """Phrases the streamer and chat repeat far more than normal speech would.
-
-    Repeated identical chat messages from several people (copypastas, running jokes) and
-    transcript 2-3 word phrases without stopwords that recur.
-    """
-    from stream_log.engine.signals.chat import EMOTE_MEANINGS
-
-    found: list[dict] = []
-    normalized = Counter(t.strip().lower() for t in chat_texts if len(t.strip()) >= 3)
-    for text, count in normalized.most_common(60):
-        words = text.split()
-        generic = len(words) < 2 and (text in EMOTE_MEANINGS or text in STOPWORDS
-                                      or text in GENERIC_CHAT)
-        if count >= max(min_count, 5) and not generic:
-            found.append({"phrase": text, "count": count, "source": "chat"})
-    words = [w for ln in lines for w in re.findall(r"[a-z][a-z']+", ln["text"].lower())]
-    grams: Counter = Counter()
-    for n in (2, 3):
-        for i in range(len(words) - n + 1):
-            gram = words[i : i + n]
-            if sum(w in STOPWORDS for w in gram) == 0:
-                grams[" ".join(gram)] += 1
-    for phrase, count in grams.most_common(20):
-        if count >= min_count:
-            found.append({"phrase": phrase, "count": count, "source": "transcript"})
-    return found[:25]

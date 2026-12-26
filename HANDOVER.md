@@ -34,7 +34,7 @@ Key properties:
 | **Stage** | One cached step of the analysis (`engine.pipeline.STAGES`): `media → transcribe → align → words → speakers → audio_signals → chat_signals → visual → fusion → chapters → llm → events`. Once a stage re-runs, every stage after it re-runs. Then Stream Log's own steps: `games` and `list`. |
 | **Proxy** | The 540p H.264 copy of the video (`proxy.mp4`) the visual stage and the game detector read. |
 | **Stream mode** | Per-segment kind of content: `gaming | chatting | irl | reaction | static`, detected every 10 s (SigLIP + audio) and smoothed (`segments.json`). |
-| **Signals / fusion** | 1 Hz arrays (audio, chat, visual) z-scored against a rolling baseline and fused (`signals.npz`); the list reads laughter, screams, voice energy ("arousal") and chat rate from them. |
+| **Signals / fusion** | 1 Hz arrays (audio, chat, visual) brought together, with chat moved back by its delay (`signals.npz`); the list reads laughter, screams, voice energy ("arousal") and chat rate from them. |
 | **Speaker tags** | Each transcript line tagged `streamer | guest | media | tts`. The streamer's voice can be enrolled in a **profile**. |
 | **Profile** | `profiles/<name>/` in the data folder: `voice.npy` (the streamer's voice) and `profile.json` (streamer name, description fed to the LLM prompts). Optional; Settings picks one. |
 | **Tier** | Hardware class picked by `engine/hardware.py`: `high` (≥ 15 GB VRAM and ≥ 30 GB RAM), `mid` (≥ 10 GB), `low` (≥ 7 GB), `cpu`. Decides which models and modes exist. |
@@ -121,18 +121,18 @@ Key properties:
 | `pipeline.py` | `ingest()` (a local video + optional chat), `Settings`, `STAGES`, `resolve_panel()` (which LLMs), `process()` (runs stale stages). Also the media, transcribe, align, words and speakers stages. |
 | `analysis.py` | The audio/chat/visual signals, fusion, chapters, llm and events stages. |
 | `hardware.py` | GPU/RAM detection, tier choice. `gpu.py`: puts CUDA DLLs on the path for CTranslate2. |
-| `media.py`, `audio.py` | Probe, proxy, sprite, waveform peaks; WAV extraction/reading — all through the FFmpeg executable. |
+| `media.py`, `audio.py` | Probe, proxy; WAV extraction/reading — all through the FFmpeg executable. |
 | `ingest/sources.py` | The video's project id and fingerprint. `ingest/chat.py`: TwitchDownloader JSON, YouTube `live_chat.json`, Chatterino logs → one message list. |
 | `asr/transcribe.py`, `align.py`, `fillers.py` | Windowed faster-whisper; wav2vec2 CTC forced alignment (ONNX) + Viterbi; fillers and unworded speech. |
 | `wordcheck.py`, `lexicon.py` | Each heard word checked as a normal word, a game term or a name (LLM, cached), against `glossary.txt` and `lexicon/game.txt` / `names.txt` in the data folder. |
 | `speakers/` | WeSpeaker embeddings, clustering + streamer/guest/media/tts tags, profiles, voice names. |
-| `signals/` | 1 Hz signals (loudness, sound events; chat vibe; motion, frozen video, stream modes), fusion and vibe vectors. |
+| `signals/` | 1 Hz signals (loudness, sound events; chat vibe; motion, frozen video, stream modes), voice energy. |
 | `onnx_models.py` | Shared small ONNX models: text embeddings, text emotions, SigLIP. |
 | `chapters.py` | Topic shifts + mode changes + game switches, titled by the LLM. |
 | `events.py` | Cheap detectors (raids, subs, donations, silences…) → LLM pass per chapter → grounding → merge → importance. |
 | `llm.py`, `llm_server.py`, `panel.py` | OpenAI-compatible client (finds a running server: llama-server, Ollama, LM Studio, `STREAM_LOG_LLM_URL`); starts/stops `llama-server` per model; multi-model extraction + cross-checking. |
 | `models/manifest.toml`, `manifest.py`, `user.py`, `download.py` | Model catalogue (licences, tiers, roles), user overlay `models.toml`, resumable downloads. |
-| `first_run.py` | CUDA wheels (`gpu_wheels.json` in the installed app, else read from `uv.lock`), llama.cpp `LLAMA_BUILD` (b13000, pinned with hashes), the tier's models. |
+| `first_run.py` | CUDA wheels (`gpu_wheels.json` in the installed app, else read from `uv.lock`), llama.cpp `LLAMA_BUILD` (b13000, pinned with hashes), the models the chosen mode needs. |
 
 ### `app/`
 
@@ -181,7 +181,7 @@ The window does the same through `run` with the Settings values. `relist <projec
 
 ### 5.4 Retraining the game detector
 
-`backend/tools/train_screens.py` (see its docstring): embed hand-labelled VODs (`--embed`), run the leave-one-VOD-out check, write `screens.npz`. Labels and embeddings stay in `local/`, outside git.
+`backend/tools/train_screens.py` (see its docstring): from hand labels and frame embeddings (`games.frame_embeddings`), it runs the leave-one-VOD-out check and writes `screens.npz`. Labels and embeddings stay in `local/`, outside git.
 
 ---
 
@@ -253,7 +253,7 @@ Put test data on a big drive with `STREAM_LOG_HOME` (or Settings > Data folder) 
 | `backend/pyproject.toml` `[tool.uv] exclude-newer` | Dependency cut-off date (SAC two-week rule, §11). |
 | `engine/first_run.py` `LLAMA_BUILD` | Pinned llama.cpp release (b13000) + hashes. |
 
-**Files in a project folder:** `project.json`, `stages.json`, `audio.wav`, `peaks.json`, `proxy.mp4`, `sprite.jpg/.json`, `transcript.raw.json`, `transcript.json`, `words.json` (+ `words_runs/`), `speakers.json`, `speaker_embeddings.npz`, `audio_signals.npz`, `chat.json`, `chat_signals.npz`, `chat_interactions.json`, `visual.npz`, `segments.json`, `signals.npz`, `vibe.json`, `chapters.json`, `llm.json` (+ `llm_runs/`), `events.json`; Stream Log's own `stream_log_games.json`, `stream_log_sync.json`, `stream_log_videos.json`.
+**Files in a project folder:** `project.json`, `stages.json`, `audio.wav`, `proxy.mp4`, `transcript.raw.json`, `transcript.json`, `words.json` (+ `words_runs/`), `speakers.json`, `speaker_embeddings.npz`, `audio_signals.npz`, `chat.json`, `chat_signals.npz`, `chat_interactions.json`, `visual.npz`, `segments.json`, `signals.npz`, `vibe.json`, `chapters.json`, `llm.json` (+ `llm_runs/`), `events.json`; Stream Log's own `stream_log_games.json`, `stream_log_sync.json`, `stream_log_videos.json`.
 
 ---
 
@@ -285,8 +285,7 @@ Put test data on a big drive with `STREAM_LOG_HOME` (or Settings > Data folder) 
 2. **Windows only:** paths, `taskkill`, the installer. macOS/Linux are untested.
 3. **The game detector knows TFT only**, and the watched/played check works on English streams only.
 4. **Twitch's GraphQL is unofficial:** the client ID and chat query hash can change (overridable, §9).
-5. The media stage still writes `peaks.json` and `sprite.jpg`, which the list doesn't use (removing them would invalidate existing caches).
-6. Voice profiles have no command to create them; they are folders made by hand (§9).
+5. Voice profiles have no command to create them; they are folders made by hand (§9).
 
 ---
 

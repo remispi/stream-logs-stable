@@ -353,9 +353,13 @@ def apply(lines: list[dict], decisions: list[dict]) -> int:
     changed = 0
     cursor: dict[int, int] = {}
     for d in sorted(decisions, key=lambda d: (d["line"], d["i"])):
+        line = lines_by_id[d["line"]]
+        pattern = re.compile(rf"(?<![\w']){re.escape(d['heard'])}(?![\w'])")
+        m = pattern.search(line["text"], cursor.get(d["line"], 0))
+        if m:  # a word left as it is counts too: the next one like it comes after it
+            cursor[d["line"]] = m.end()
         if d["kind"] not in ("game", "name"):
             continue
-        line = lines_by_id[d["line"]]
         word = line["words"][d["i"]]
         word["kind"] = d["kind"]
         if not d["right"] or d["right"] == d["heard"]:
@@ -363,8 +367,6 @@ def apply(lines: list[dict], decisions: list[dict]) -> int:
         word["heard"] = word["w"]
         word["w"] = _respell(word["w"], d["right"])
         line.setdefault("text_heard", line["text"])
-        pattern = re.compile(rf"(?<![\w']){re.escape(d['heard'])}(?![\w'])")
-        m = pattern.search(line["text"], cursor.get(d["line"], 0))
         if m:
             line["text"] = line["text"][:m.start()] + d["right"] + line["text"][m.end():]
             cursor[d["line"]] = m.start() + len(d["right"])

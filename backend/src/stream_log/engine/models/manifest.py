@@ -1,8 +1,8 @@
 """The model manifest: what the app may download or run, with licence status.
 
-The bundled `manifest.toml` is the base. `<data home>/models.toml` (`models/user.py`, written
-by Settings > Models and the training screen) adds the user's own models, LoRA adapters trained
-in the app, and their choice of models per mode; `load_manifest()` returns both merged.
+The bundled `manifest.toml` is the base. `<data home>/models.toml` (`models/user.py`), written by
+hand, adds the user's own models, LoRA adapters and choice of models per mode; `load_manifest()`
+returns both merged.
 """
 
 from __future__ import annotations
@@ -57,24 +57,14 @@ class ModelEntry:
     files: list[str] = field(default_factory=list)
     # llama-server overrides for LLMs, e.g. {n_cpu_moe = 16} when automatic fitting is slower;
     # also `context` (tokens), `always_reasons` (thinks before every answer, like gpt-oss) and
-    # `extra_args` (more llama-server flags). See docs/adding-models.md.
+    # `extra_args` (more llama-server flags).
     serve: dict = field(default_factory=dict)
     # A LoRA adapter (source "trained:<run>"): the id of the LLM whose GGUF it applies to.
     base: str = ""
-    # Hugging Face repo of the full-precision weights, for training a LoRA on this LLM.
-    train_base: str = ""
-    # Where the entry comes from: "bundled" (manifest.toml), "user" (added in Settings) or
-    # "trained" (a LoRA adapter made in the app). Set when loading, not written in TOML.
+    # Where the entry comes from: "bundled" (manifest.toml), "user" (models.toml) or "trained"
+    # (a LoRA adapter in models.toml). Set when loading, not written in TOML.
     origin: str = "bundled"
     base_entry: ModelEntry | None = field(default=None, compare=False, repr=False)
-
-    @property
-    def source_chosen(self) -> bool:
-        return bool(self.source)
-
-    @property
-    def is_adapter(self) -> bool:
-        return bool(self.base)
 
     @property
     def local_file(self) -> Path | None:
