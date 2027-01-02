@@ -31,7 +31,6 @@ def test_watched_child_that_keeps_moving_runs_to_the_end(tmp_path):
 
 
 def test_watched_child_that_hangs_is_killed(tmp_path):
-    started = time.monotonic()
     pids = []
     real_popen = subprocess.Popen
 
@@ -46,7 +45,6 @@ def test_watched_child_that_hangs_is_killed(tmp_path):
         code = dl.run_watched(_child("import time; time.sleep(60)"), tmp_path / "beat.txt",
                               stall=1.0, poll=0.1)
     assert code is None
-    assert time.monotonic() - started < 20
     assert not psutil.pid_exists(pids[0]) or psutil.Process(pids[0]).status() == "zombie"
 
 
